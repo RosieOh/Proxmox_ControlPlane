@@ -1,0 +1,259 @@
+//! 백그라운드 감시: 30초마다 서버를 보고 메뉴 막대 아이콘 색을 바꾸고,
+//! 상황이 **바뀔 때만** macOS 알림을 보냅니다. 창을 닫아도 계속 돕니다.
+//!
+//! 알림 대상: 서버 연결 끊김·복구, 가상환경 꺼짐·켜짐, 백업 실패, 저장소 80% 초과.
+
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Duration,
+};
+use tauri::{
+    image::Image,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Emitter, Manager, Runtime,
+};
+use tauri_plugin_notification::NotificationExt;
+
+use super::{api_get, AppState};
+
+const TRAY_ID: &str = "main";
+const INTERVAL: Duration = Duration::from_secs(30);
+
+/// 화면에도 같은 내용을 보여 줄 수 있도록 마지막 결과를 들고 있습니다.
+#[derive(Serialize, Clone, Default)]
+pub struct WatchStatus {
+    pub state: String,
+    pub headline: String,
+    pub checked_at: u64,
+}
+
+#[derive(Default)]
+pub struct WatchState {
+    notify: AtomicBool,
+    last: Mutex<WatchStatus>,
+    status_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+}
+
+#[tauri::command]
+pub fn watch_status(state: tauri::State<'_, WatchState>) -> WatchStatus {
+    state.last.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let ws = app.state::<WatchState>();
+    ws.notify.store(true, Ordering::Relaxed);
+
+    let status = MenuItem::with_id(app, "status", "상태 확인 중…", false, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Proxmox Dashboard 열기", true, None::<&str>)?;
+    let notify = CheckMenuItem::with_id(app, "notify", "알림 받기", true, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&status, &sep1, &open, &notify, &sep2, &quit])?;
+    *ws.status_item.lock().unwrap() = Some(status);
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon("loading"))
+        .tooltip("Proxmox Dashboard")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(move |app, ev| match ev.id().as_ref() {
+            "open" => show_main(app),
+            "quit" => app.exit(0),
+            "notify" => {
+                let ws = app.state::<WatchState>();
+                let on = !ws.notify.load(Ordering::Relaxed);
+                ws.notify.store(on, Ordering::Relaxed);
+            }
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn icon(state: &str) -> Image<'static> {
+    let bytes: &'static [u8] = match state {
+        "ok" => include_bytes!("../icons/tray-ok.png"),
+        "warn" => include_bytes!("../icons/tray-warn.png"),
+        _ => include_bytes!("../icons/tray-down.png"),
+    };
+    Image::from_bytes(bytes).expect("tray icon png")
+}
+
+pub fn start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut mem = Memory::default();
+        loop {
+            tick(&app, &mut mem).await;
+            tokio::time::sleep(INTERVAL).await;
+        }
+    });
+}
+
+/// 직전 상태. 바뀐 것만 알리기 위해 기억합니다.
+#[derive(Default)]
+struct Memory {
+    primed: bool,
+    online: Option<bool>,
+    guests: HashMap<u64, (String, bool)>,
+    hot: HashSet<String>,
+    last_backup: Option<String>,
+}
+
+struct Snapshot {
+    state: &'static str,
+    headline: String,
+    events: Vec<(String, String)>,
+}
+
+async fn tick(app: &AppHandle, mem: &mut Memory) {
+    let snap = check(app, mem).await;
+    let ws = app.state::<WatchState>();
+
+    if mem.primed && ws.notify.load(Ordering::Relaxed) {
+        for (title, body) in &snap.events {
+            let _ = app.notification().builder().title(title).body(body).show();
+        }
+    }
+    mem.primed = true;
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_icon(Some(icon(snap.state)));
+        let _ = tray.set_tooltip(Some(format!("Proxmox · {}", snap.headline)));
+    }
+    if let Some(item) = ws.status_item.lock().ok().and_then(|g| g.clone()) {
+        let _ = item.set_text(&snap.headline);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let status = WatchStatus { state: snap.state.into(), headline: snap.headline, checked_at: now };
+    if let Ok(mut l) = ws.last.lock() {
+        *l = status.clone();
+    }
+    let _ = app.emit("watch-status", status);
+}
+
+async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
+    let mut events = Vec::new();
+    let pve = app.state::<AppState>().pve.lock().ok().and_then(|g| g.clone());
+    let Some(pve) = pve else {
+        return Snapshot { state: "down", headline: "서버 연결 설정 필요".into(), events };
+    };
+
+    // 1) 연결
+    let node = match api_get(&pve, "/nodes/{node}/status").await {
+        Ok(v) => v,
+        Err(e) => {
+            if mem.online != Some(false) {
+                events.push(("Proxmox 서버에 연결할 수 없습니다".into(), short(&e)));
+            }
+            mem.online = Some(false);
+            return Snapshot { state: "down", headline: "서버에 연결할 수 없음".into(), events };
+        }
+    };
+    if mem.online == Some(false) {
+        events.push(("Proxmox 서버에 다시 연결되었습니다".into(), pve.base_url.clone()));
+    }
+    mem.online = Some(true);
+
+    let mut warnings: Vec<String> = Vec::new();
+
+    // 2) 가상환경 꺼짐·켜짐
+    let mut alloc_mem = 0u64;
+    if let Ok(Value::Array(res)) = api_get(&pve, "/cluster/resources").await {
+        let mut seen = HashMap::new();
+        for r in &res {
+            let t = r["type"].as_str().unwrap_or_default();
+            if (t != "qemu" && t != "lxc") || r["template"].as_u64() == Some(1) {
+                continue;
+            }
+            let Some(id) = r["vmid"].as_u64() else { continue };
+            let name = r["name"].as_str().unwrap_or_default().to_string();
+            let on = r["status"].as_str() == Some("running");
+            alloc_mem += r["maxmem"].as_u64().unwrap_or(0);
+            if let Some((_, was_on)) = mem.guests.get(&id) {
+                if *was_on && !on {
+                    events.push((format!("{id} {name} 꺼짐"), "가상환경이 실행 중이 아닙니다.".into()));
+                } else if !*was_on && on {
+                    events.push((format!("{id} {name} 켜짐"), "가상환경이 다시 실행 중입니다.".into()));
+                }
+            }
+            if !on {
+                warnings.push(format!("꺼짐 {id} {name}"));
+            }
+            seen.insert(id, (name, on));
+        }
+        mem.guests = seen;
+    }
+
+    // 3) 저장소 80%
+    if let Ok(Value::Array(st)) = api_get(&pve, "/nodes/{node}/storage").await {
+        for s in &st {
+            let (Some(used), Some(total)) = (s["used"].as_u64(), s["total"].as_u64()) else { continue };
+            if total == 0 || s["active"].as_u64() != Some(1) {
+                continue;
+            }
+            let name = s["storage"].as_str().unwrap_or_default().to_string();
+            let f = used as f64 / total as f64;
+            if f >= 0.8 {
+                if mem.hot.insert(name.clone()) {
+                    events.push((format!("저장소 {name} {}% 사용", (f * 100.0) as u32), "80%를 넘었습니다. 정리가 필요합니다.".into()));
+                }
+                warnings.push(format!("{name} {}%", (f * 100.0) as u32));
+            } else if f < 0.78 {
+                mem.hot.remove(&name);
+            }
+        }
+    }
+
+    // 4) 백업 실패 (가장 최근 끝난 vzdump 작업)
+    if let Ok(Value::Array(tasks)) = api_get(&pve, "/nodes/{node}/tasks?typefilter=vzdump&limit=5").await {
+        if let Some(t) = tasks.iter().find(|t| t["endtime"].is_number()) {
+            let upid = t["upid"].as_str().unwrap_or_default().to_string();
+            let ok = t["status"].as_str() == Some("OK");
+            if mem.last_backup.as_deref() != Some(upid.as_str()) {
+                if mem.last_backup.is_some() && !ok {
+                    events.push(("백업 실패".into(), t["status"].as_str().unwrap_or("알 수 없는 오류").to_string()));
+                }
+                mem.last_backup = Some(upid);
+            }
+            if !ok {
+                warnings.push("최근 백업 실패".into());
+            }
+        }
+    }
+
+    // 5) 메모리
+    let total_mem = node["memory"]["total"].as_u64().unwrap_or(0);
+    if total_mem > 0 && alloc_mem > total_mem {
+        warnings.push("VM 메모리 합계 초과".into());
+    }
+
+    let running = mem.guests.values().filter(|(_, on)| *on).count();
+    if warnings.is_empty() {
+        Snapshot { state: "ok", headline: format!("정상 · 가상환경 {running}/{} 실행", mem.guests.len()), events }
+    } else {
+        Snapshot { state: "warn", headline: format!("확인 필요 · {}", warnings.join(", ")), events }
+    }
+}
+
+fn short(s: &str) -> String {
+    s.chars().take(120).collect()
+}
