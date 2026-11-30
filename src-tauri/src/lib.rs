@@ -19,6 +19,7 @@ use std::{
 use tauri::{Manager, State};
 
 mod connect;
+mod watch;
 
 const KEYCHAIN_SERVICE: &str = "kr.local.proxmoxdashboard";
 
@@ -478,7 +479,28 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .manage(watch::WatchState::default())
+        .setup(|app| {
+            // 앱 시작 때 설정을 읽어 두어야 창을 열기 전에도 감시가 돕니다.
+            if let Ok(dir) = config_dir(app.handle()) {
+                let (pve, _, _) = build_client(&dir);
+                if let Ok(mut slot) = app.state::<AppState>().pve.lock() {
+                    *slot = pve.map(Arc::new);
+                }
+            }
+            watch::setup_tray(app)?;
+            watch::start(app.handle().clone());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // 창을 닫아도 앱은 메뉴 막대에 남아 계속 감시합니다.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             setup_status,
             pve_get,
@@ -491,10 +513,17 @@ pub fn run() {
             connect::open_ssh,
             connect::open_rdp,
             load_access,
-            save_access
+            save_access,
+            watch::watch_status
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Dock 아이콘을 누르면 숨긴 창을 다시 보여 줍니다.
+            if let tauri::RunEvent::Reopen { .. } = event {
+                watch::show_main(app);
+            }
+        });
 }
 
 #[cfg(test)]
