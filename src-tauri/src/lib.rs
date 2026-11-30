@@ -499,7 +499,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_path;
+    use super::{check_image_args, valid_path};
+
+    #[test]
+    fn image_args() {
+        assert!(check_image_args("hdd", "iso", "ubuntu-24.04.1-live-server-amd64.iso").is_ok());
+        assert!(check_image_args("local", "vztmpl", "debian-13-standard_13.1-1_amd64.tar.zst").is_ok());
+        assert!(check_image_args("hdd", "import", "app-server.vmdk").is_ok());
+        assert!(check_image_args("hdd", "iso", "windows.vmdk").is_err());
+        assert!(check_image_args("hdd", "iso", "../etc/passwd.iso").is_err());
+        assert!(check_image_args("hdd", "iso", "한글 이름.iso").is_err());
+        assert!(check_image_args("hdd/x", "iso", "a.iso").is_err());
+        assert!(check_image_args("hdd", "images", "a.iso").is_err());
+    }
 
     #[test]
     fn path_rules() {
