@@ -102,3 +102,20 @@ fn now_nanos() -> u64 {
         .map(|d| d.as_nanos() as u64)
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ssh_args;
+
+    #[test]
+    fn ssh_rules() {
+        assert_eq!(ssh_args("dev", None, None).unwrap(), vec!["dev"]);
+        assert_eq!(ssh_args("pve", None, Some("pct enter 110")).unwrap(), vec!["-t", "pve", "pct enter 110"]);
+        assert_eq!(ssh_args("user@192.168.0.20", Some(22), None).unwrap(), vec!["-p", "22", "user@192.168.0.20"]);
+        assert!(ssh_args("-oProxyCommand=x", None, None).is_err());
+        assert!(ssh_args("dev; rm -rf /", None, None).is_err());
+        assert!(ssh_args("dev", None, Some("ls; reboot")).is_err());
+        assert!(ssh_args("dev", None, Some("$(id)")).is_err());
+        assert!(ssh_args("a'b", None, None).is_err());
+    }
+}
