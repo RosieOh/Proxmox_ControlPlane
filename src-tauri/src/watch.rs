@@ -241,19 +241,19 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
     }
 
     // 4) 백업 실패 (가장 최근 끝난 vzdump 작업)
-    if let Ok(Value::Array(tasks)) = api_get(&pve, "/nodes/{node}/tasks?typefilter=vzdump&limit=5").await {
-        if let Some(t) = tasks.iter().find(|t| t["endtime"].is_number()) {
-            let upid = t["upid"].as_str().unwrap_or_default().to_string();
-            let ok = t["status"].as_str() == Some("OK");
-            if mem.last_backup.as_deref() != Some(upid.as_str()) {
-                if mem.last_backup.is_some() && !ok {
-                    events.push(("백업 실패".into(), t["status"].as_str().unwrap_or("알 수 없는 오류").to_string()));
-                }
-                mem.last_backup = Some(upid);
+    if let Ok(Value::Array(tasks)) = api_get(&pve, "/nodes/{node}/tasks?typefilter=vzdump&limit=5").await
+        && let Some(t) = tasks.iter().find(|t| t["endtime"].is_number())
+    {
+        let upid = t["upid"].as_str().unwrap_or_default().to_string();
+        let ok = t["status"].as_str() == Some("OK");
+        if mem.last_backup.as_deref() != Some(upid.as_str()) {
+            if mem.last_backup.is_some() && !ok {
+                events.push(("백업 실패".into(), t["status"].as_str().unwrap_or("알 수 없는 오류").to_string()));
             }
-            if !ok {
-                warnings.push("최근 백업 실패".into());
-            }
+            mem.last_backup = Some(upid);
+        }
+        if !ok {
+            warnings.push("최근 백업 실패".into());
         }
     }
 

@@ -3,6 +3,7 @@
 //! - 터미널(SSH): `.command` 파일을 만들어 Terminal로 엽니다. `~/.ssh/config`(dev·pve 별칭,
 //!   ProxyJump)를 그대로 씁니다. 셸 해석을 거치지 않도록 모든 입력을 허용 문자로만 제한합니다.
 //! - 원격 데스크톱: `.rdp` 파일을 만들어 Windows App으로 엽니다.
+//!
 //! 웹 콘솔(noVNC)은 화면에서 브라우저로 Proxmox 주소를 여는 것이라 여기서 다루지 않습니다.
 
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
