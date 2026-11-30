@@ -4,7 +4,9 @@
 //! - 서버 인증서: 같은 폴더의 `pve-root-ca.pem` (이 CA만 신뢰, 시스템 CA는 쓰지 않음)
 //! - API 토큰 비밀값: macOS 키체인 (service = 앱 identifier, account = token_id)
 //!
-//! 화면(JS) 쪽은 토큰을 전혀 모릅니다. 조회는 `pve_get`(GET만)으로만 합니다.
+//! 화면(JS) 쪽은 토큰을 전혀 모릅니다. 조회는 `pve_get`(GET만),
+//! 서버를 바꾸는 일은 **이미지 추가 세 가지뿐**(`image_upload`, `image_download_url`,
+//! `template_download`)이며 각각 입력값을 여기서 검사합니다.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -213,6 +215,175 @@ async fn pve_get(path: String, state: State<'_, AppState>) -> Result<Value, Stri
     api_get(&pve, &path).await
 }
 
+// ── 이미지 추가 (ISO · 컨테이너 템플릿 · 디스크 이미지) ────────────────
+// 토큰에 Datastore.AllocateTemplate(+ URL 받기는 Sys.AccessNetwork)만 있으면 됩니다.
+
+/// 용도별로 허용하는 파일 확장자. Proxmox가 받는 형식과 같습니다.
+fn allowed_ext(content: &str) -> Option<&'static [&'static str]> {
+    match content {
+        "iso" => Some(&[".iso", ".img"]),
+        "vztmpl" => Some(&[".tar.gz", ".tar.xz", ".tar.zst"]),
+        "import" => Some(&[".ova", ".qcow2", ".vmdk", ".raw"]),
+        _ => None,
+    }
+}
+
+fn check_image_args(storage: &str, content: &str, filename: &str) -> Result<(), String> {
+    if storage.is_empty() || storage.len() > 64 || !storage.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("저장소 이름이 올바르지 않습니다.".into());
+    }
+    let exts = allowed_ext(content).ok_or("이미지 종류가 올바르지 않습니다 (iso·vztmpl·import).")?;
+    if filename.is_empty()
+        || filename.len() > 200
+        || filename.starts_with('.')
+        || !filename.chars().all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))
+    {
+        return Err("파일 이름은 영문·숫자·._-+만 쓸 수 있습니다. 파일 이름을 바꾼 뒤 다시 시도하세요.".into());
+    }
+    let lower = filename.to_ascii_lowercase();
+    if !exts.iter().any(|e| lower.ends_with(e)) {
+        return Err(format!("이 종류에 맞는 확장자가 아닙니다: {}", exts.join(" ")));
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Clone)]
+struct UploadProgress {
+    id: String,
+    sent: u64,
+    total: u64,
+}
+
+/// Mac의 파일을 서버 저장소로 올립니다. 진행률은 `upload-progress` 이벤트로 보냅니다.
+/// 돌려주는 값은 서버 작업 번호(UPID)입니다.
+#[tauri::command]
+async fn image_upload(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    storage: String,
+    content: String,
+    path: String,
+) -> Result<String, String> {
+    use futures_util::StreamExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tauri::Emitter;
+
+    let filename = Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("파일 이름을 읽을 수 없습니다.")?
+        .to_string();
+    check_image_args(&storage, &content, &filename)?;
+    let pve = current(&state)?;
+
+    let file = tokio::fs::File::open(&path).await.map_err(|e| format!("파일을 열 수 없습니다: {e}"))?;
+    let total = file.metadata().await.map_err(|e| e.to_string())?.len();
+    if total == 0 {
+        return Err("빈 파일입니다.".into());
+    }
+
+    let sent = Arc::new(AtomicU64::new(0));
+    let last = Arc::new(AtomicU64::new(0));
+    let step = (total / 200).max(1 << 20); // 약 0.5%마다 한 번
+    let (app2, id2) = (app.clone(), id.clone());
+    let stream = tokio_util::io::ReaderStream::with_capacity(file, 1 << 20).map(move |chunk| {
+        if let Ok(b) = &chunk {
+            let now = sent.fetch_add(b.len() as u64, Ordering::Relaxed) + b.len() as u64;
+            if now - last.load(Ordering::Relaxed) >= step || now == total {
+                last.store(now, Ordering::Relaxed);
+                let _ = app2.emit("upload-progress", UploadProgress { id: id2.clone(), sent: now, total });
+            }
+        }
+        chunk
+    });
+
+    let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), total)
+        .file_name(filename)
+        .mime_str("application/octet-stream")
+        .map_err(|e| e.to_string())?;
+    let form = reqwest::multipart::Form::new().text("content", content).part("filename", part);
+
+    let url = format!("{}/api2/json/nodes/{}/storage/{}/upload", pve.base_url, pve.node, storage);
+    let res = pve
+        .http_long
+        .post(&url)
+        .header("Authorization", &pve.auth)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| describe(&e))?;
+    let v = read_data(res, "이미지 올리기 (Datastore.AllocateTemplate)").await?;
+    Ok(v.as_str().unwrap_or_default().to_string())
+}
+
+/// 서버가 인터넷 주소에서 직접 받습니다. 돌려주는 값은 작업 번호(UPID)입니다.
+#[tauri::command]
+async fn image_download_url(
+    state: State<'_, AppState>,
+    storage: String,
+    content: String,
+    url: String,
+    filename: String,
+    checksum: Option<String>,
+) -> Result<String, String> {
+    check_image_args(&storage, &content, &filename)?;
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| "주소 형식이 올바르지 않습니다.".to_string())?;
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+        return Err("http:// 또는 https:// 주소만 받을 수 있습니다.".into());
+    }
+    let mut form: Vec<(&str, String)> = vec![
+        ("content", content),
+        ("filename", filename),
+        ("url", parsed.to_string()),
+        ("verify-certificates", "1".into()),
+    ];
+    if let Some(sum) = checksum.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+        let algo = match sum.len() {
+            32 => "md5",
+            40 => "sha1",
+            64 => "sha256",
+            128 => "sha512",
+            _ => return Err("체크섬 길이가 올바르지 않습니다 (md5·sha1·sha256·sha512).".into()),
+        };
+        if !sum.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("체크섬은 16진수 문자만 쓸 수 있습니다.".into());
+        }
+        form.push(("checksum", sum));
+        form.push(("checksum-algorithm", algo.into()));
+    }
+    let pve = current(&state)?;
+    let api = format!("{}/api2/json/nodes/{}/storage/{}/download-url", pve.base_url, pve.node, storage);
+    let res = pve
+        .http
+        .post(&api)
+        .header("Authorization", &pve.auth)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|e| describe(&e))?;
+    let v = read_data(res, "URL로 받기 (Datastore.AllocateTemplate · Sys.AccessNetwork)").await?;
+    Ok(v.as_str().unwrap_or_default().to_string())
+}
+
+/// Proxmox 공식 컨테이너 템플릿을 받습니다 (`pveam download`과 같음).
+#[tauri::command]
+async fn template_download(state: State<'_, AppState>, storage: String, template: String) -> Result<String, String> {
+    check_image_args(&storage, "vztmpl", &template)?;
+    let pve = current(&state)?;
+    let api = format!("{}/api2/json/nodes/{}/aplinfo", pve.base_url, pve.node);
+    let res = pve
+        .http
+        .post(&api)
+        .header("Authorization", &pve.auth)
+        .form(&[("storage", storage.as_str()), ("template", template.as_str())])
+        .send()
+        .await
+        .map_err(|e| describe(&e))?;
+    let v = read_data(res, "템플릿 받기 (Datastore.AllocateTemplate)").await?;
+    Ok(v.as_str().unwrap_or_default().to_string())
+}
+
 // ── 내 항목(사용자 정의) ─────────────────────────────────────────────
 // 서버와 무관하게 앱 설정 폴더의 custom.json에 저장합니다.
 
@@ -306,6 +477,7 @@ fn save_access(app: tauri::AppHandle, access: Value) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             setup_status,
@@ -313,6 +485,9 @@ pub fn run() {
             load_custom,
             save_custom,
             check_tcp,
+            image_upload,
+            image_download_url,
+            template_download,
             connect::open_ssh,
             connect::open_rdp,
             load_access,
@@ -324,7 +499,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_path;
+    use super::{check_image_args, valid_path};
+
+    #[test]
+    fn image_args() {
+        assert!(check_image_args("hdd", "iso", "ubuntu-24.04.1-live-server-amd64.iso").is_ok());
+        assert!(check_image_args("local", "vztmpl", "debian-13-standard_13.1-1_amd64.tar.zst").is_ok());
+        assert!(check_image_args("hdd", "import", "app-server.vmdk").is_ok());
+        assert!(check_image_args("hdd", "iso", "windows.vmdk").is_err());
+        assert!(check_image_args("hdd", "iso", "../etc/passwd.iso").is_err());
+        assert!(check_image_args("hdd", "iso", "한글 이름.iso").is_err());
+        assert!(check_image_args("hdd/x", "iso", "a.iso").is_err());
+        assert!(check_image_args("hdd", "images", "a.iso").is_err());
+    }
 
     #[test]
     fn path_rules() {
