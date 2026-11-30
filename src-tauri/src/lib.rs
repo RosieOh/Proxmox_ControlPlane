@@ -272,6 +272,36 @@ async fn check_tcp(host: String, port: u16) -> Result<u64, String> {
     .map_err(|e| e.to_string())?
 }
 
+// ── 가상환경별 접속 방법 (SSH 대상·원격 데스크톱 주소) ─────────────────
+// 내 항목처럼 이 Mac의 앱 설정 폴더(access.json)에만 저장합니다.
+
+const ACCESS_FILE: &str = "access.json";
+
+#[tauri::command]
+fn load_access(app: tauri::AppHandle) -> Result<Value, String> {
+    let path = config_dir(&app)?.join(ACCESS_FILE);
+    match fs::read_to_string(&path) {
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("access.json 형식 오류: {e}")),
+        Err(_) => Ok(Value::Null),
+    }
+}
+
+#[tauri::command]
+fn save_access(app: tauri::AppHandle, access: Value) -> Result<(), String> {
+    if !access.is_object() {
+        return Err("접속 설정 형식이 아닙니다.".into());
+    }
+    let text = serde_json::to_string_pretty(&access).map_err(|e| e.to_string())?;
+    if text.len() > 64 * 1024 {
+        return Err("접속 설정이 너무 큽니다.".into());
+    }
+    let dir = config_dir(&app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{ACCESS_FILE}.tmp"));
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, dir.join(ACCESS_FILE)).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -284,7 +314,9 @@ pub fn run() {
             save_custom,
             check_tcp,
             connect::open_ssh,
-            connect::open_rdp
+            connect::open_rdp,
+            load_access,
+            save_access
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
