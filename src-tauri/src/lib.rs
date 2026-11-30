@@ -223,3 +223,19 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::valid_path;
+
+    #[test]
+    fn path_rules() {
+        assert!(valid_path("/nodes/{node}/status"));
+        assert!(valid_path("/nodes/{node}/qemu/101/rrddata?timeframe=hour&cf=AVERAGE"));
+        assert!(valid_path("/nodes/{node}/storage/hdd/content?content=backup"));
+        assert!(!valid_path("nodes/pve"));
+        assert!(!valid_path("/../etc"));
+        assert!(!valid_path("//evil.example/x"));
+        assert!(!valid_path("/nodes/pve status"));
+    }
+}
