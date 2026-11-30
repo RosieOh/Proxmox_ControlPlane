@@ -79,15 +79,15 @@ fn build_client(dir: &Path) -> (Option<Pve>, Option<Config>, Vec<String>) {
         }
     };
 
-    let secret = cfg.as_ref().and_then(|c| {
-        match keyring::Entry::new(KEYCHAIN_SERVICE, &c.token_id).and_then(|e| e.get_password()) {
+    let secret = cfg.as_ref().and_then(
+        |c| match keyring::Entry::new(KEYCHAIN_SERVICE, &c.token_id).and_then(|e| e.get_password()) {
             Ok(s) => Some(s),
             Err(e) => {
                 problems.push(format!("키체인에서 API 토큰을 찾지 못했습니다 ({e})."));
                 None
             }
-        }
-    });
+        },
+    );
 
     let (Some(c), Some(ca), Some(secret)) = (cfg.as_ref(), ca, secret) else {
         return (None, cfg, problems);
@@ -151,9 +151,7 @@ fn valid_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.contains("..")
         && !path.contains("//")
-        && path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/_-.=&?:%{}".contains(c))
+        && path.chars().all(|c| c.is_ascii_alphanumeric() || "/_-.=&?:%{}".contains(c))
 }
 
 fn describe(e: &reqwest::Error) -> String {
@@ -278,7 +276,9 @@ async fn image_upload(
     check_image_args(&storage, &content, &filename)?;
     let pve = current(&state)?;
 
-    let file = tokio::fs::File::open(&path).await.map_err(|e| format!("파일을 열 수 없습니다: {e}"))?;
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|e| format!("파일을 열 수 없습니다: {e}"))?;
     let total = file.metadata().await.map_err(|e| e.to_string())?.len();
     if total == 0 {
         return Err("빈 파일입니다.".into());
@@ -293,7 +293,14 @@ async fn image_upload(
             let now = sent.fetch_add(b.len() as u64, Ordering::Relaxed) + b.len() as u64;
             if now - last.load(Ordering::Relaxed) >= step || now == total {
                 last.store(now, Ordering::Relaxed);
-                let _ = app2.emit("upload-progress", UploadProgress { id: id2.clone(), sent: now, total });
+                let _ = app2.emit(
+                    "upload-progress",
+                    UploadProgress {
+                        id: id2.clone(),
+                        sent: now,
+                        total,
+                    },
+                );
             }
         }
         chunk

@@ -8,20 +8,20 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use tauri::{
+    AppHandle, Emitter, Manager, Runtime,
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, Runtime,
 };
 use tauri_plugin_notification::NotificationExt;
 
-use super::{api_get, AppState};
+use super::{AppState, api_get};
 
 const TRAY_ID: &str = "main";
 const INTERVAL: Duration = Duration::from_secs(30);
@@ -143,7 +143,11 @@ async fn tick(app: &AppHandle, mem: &mut Memory) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
-    let status = WatchStatus { state: snap.state.into(), headline: snap.headline, checked_at: now };
+    let status = WatchStatus {
+        state: snap.state.into(),
+        headline: snap.headline,
+        checked_at: now,
+    };
     if let Ok(mut l) = ws.last.lock() {
         *l = status.clone();
     }
@@ -154,7 +158,11 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
     let mut events = Vec::new();
     let pve = app.state::<AppState>().pve.lock().ok().and_then(|g| g.clone());
     let Some(pve) = pve else {
-        return Snapshot { state: "down", headline: "서버 연결 설정 필요".into(), events };
+        return Snapshot {
+            state: "down",
+            headline: "서버 연결 설정 필요".into(),
+            events,
+        };
     };
 
     // 1) 연결
@@ -165,7 +173,11 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
                 events.push(("Proxmox 서버에 연결할 수 없습니다".into(), short(&e)));
             }
             mem.online = Some(false);
-            return Snapshot { state: "down", headline: "서버에 연결할 수 없음".into(), events };
+            return Snapshot {
+                state: "down",
+                headline: "서버에 연결할 수 없음".into(),
+                events,
+            };
         }
     };
     if mem.online == Some(false) {
@@ -206,7 +218,9 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
     // 3) 저장소 80%
     if let Ok(Value::Array(st)) = api_get(&pve, "/nodes/{node}/storage").await {
         for s in &st {
-            let (Some(used), Some(total)) = (s["used"].as_u64(), s["total"].as_u64()) else { continue };
+            let (Some(used), Some(total)) = (s["used"].as_u64(), s["total"].as_u64()) else {
+                continue;
+            };
             if total == 0 || s["active"].as_u64() != Some(1) {
                 continue;
             }
@@ -214,7 +228,10 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
             let f = used as f64 / total as f64;
             if f >= 0.8 {
                 if mem.hot.insert(name.clone()) {
-                    events.push((format!("저장소 {name} {}% 사용", (f * 100.0) as u32), "80%를 넘었습니다. 정리가 필요합니다.".into()));
+                    events.push((
+                        format!("저장소 {name} {}% 사용", (f * 100.0) as u32),
+                        "80%를 넘었습니다. 정리가 필요합니다.".into(),
+                    ));
                 }
                 warnings.push(format!("{name} {}%", (f * 100.0) as u32));
             } else if f < 0.78 {
@@ -248,9 +265,17 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
 
     let running = mem.guests.values().filter(|(_, on)| *on).count();
     if warnings.is_empty() {
-        Snapshot { state: "ok", headline: format!("정상 · 가상환경 {running}/{} 실행", mem.guests.len()), events }
+        Snapshot {
+            state: "ok",
+            headline: format!("정상 · 가상환경 {running}/{} 실행", mem.guests.len()),
+            events,
+        }
     } else {
-        Snapshot { state: "warn", headline: format!("확인 필요 · {}", warnings.join(", ")), events }
+        Snapshot {
+            state: "warn",
+            headline: format!("확인 필요 · {}", warnings.join(", ")),
+            events,
+        }
     }
 }
 
