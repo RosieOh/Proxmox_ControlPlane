@@ -35,6 +35,21 @@ pveum user token add $PVE_USER $TOKEN_NAME --privsep 1 --comment 'Proxmox Dashbo
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
 ssh "$SSH_HOST" "pveum acl modify / --tokens '$TOKEN_ID' --roles PVEAuditor"
 
+echo "▶ 이미지 추가 권한 (ISO·템플릿·디스크 이미지 올리기/받기만, hdd·local 저장소에 한정)"
+# Datastore.AllocateTemplate: 이미지 올리기·템플릿 받기 / Sys.AccessNetwork: 서버가 URL에서 받기
+# VM 켜기·끄기·삭제 같은 권한은 주지 않습니다.
+ssh "$SSH_HOST" "set -e
+if ! pveum role list --output-format json | grep -q '\"roleid\":\"DashboardImages\"'; then
+  pveum role add DashboardImages --privs 'Datastore.AllocateTemplate,Datastore.Audit,Sys.AccessNetwork' 2>/dev/null \
+    || { echo '  (이 버전에는 Sys.AccessNetwork가 없어 URL로 받기는 빠집니다)'; pveum role add DashboardImages --privs 'Datastore.AllocateTemplate,Datastore.Audit'; }
+fi
+# 주의: 더 구체적인 경로에 준 권한은 상위(/)에서 물려받은 PVEAuditor를 대체합니다.
+# 그래서 이 경로들에는 읽기(PVEAuditor)와 이미지 추가(DashboardImages)를 함께 줍니다.
+for s in hdd local; do
+  pvesm status --storage \$s >/dev/null 2>&1 && pveum acl modify /storage/\$s --users $PVE_USER --tokens '$TOKEN_ID' --roles PVEAuditor,DashboardImages
+done
+pveum acl modify /nodes/$NODE --users $PVE_USER --tokens '$TOKEN_ID' --roles PVEAuditor,DashboardImages"
+
 echo "▶ 키체인에 저장 (서비스 $SERVICE / 계정 $TOKEN_ID)"
 security add-generic-password -U -s "$SERVICE" -a "$TOKEN_ID" -l "Proxmox Dashboard API token" -w "$SECRET"
 unset SECRET
