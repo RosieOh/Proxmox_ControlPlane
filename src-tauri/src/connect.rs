@@ -3,6 +3,7 @@
 //! - 터미널(SSH): `.command` 파일을 만들어 Terminal로 엽니다. `~/.ssh/config`(dev·pve 별칭,
 //!   ProxyJump)를 그대로 씁니다. 셸 해석을 거치지 않도록 모든 입력을 허용 문자로만 제한합니다.
 //! - 원격 데스크톱: `.rdp` 파일을 만들어 Windows App으로 엽니다.
+//!
 //! 웹 콘솔(noVNC)은 화면에서 브라우저로 Proxmox 주소를 여는 것이라 여기서 다루지 않습니다.
 
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
@@ -18,7 +19,12 @@ fn launch_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     // 지난 실행 파일 정리 (하루 지난 것)
     if let Ok(rd) = fs::read_dir(&dir) {
         for e in rd.flatten() {
-            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() > 86_400);
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .map(|d| d.as_secs() > 86_400);
             if old == Some(true) {
                 let _ = fs::remove_file(e.path());
             }
@@ -71,7 +77,13 @@ pub fn open_ssh(app: tauri::AppHandle, label: String, target: String, port: Opti
         .arg(&file)
         .status()
         .map_err(|e| format!("터미널을 열 수 없습니다: {e}"))
-        .and_then(|s| if s.success() { Ok(()) } else { Err("터미널을 열 수 없습니다.".into()) })
+        .and_then(|s| {
+            if s.success() {
+                Ok(())
+            } else {
+                Err("터미널을 열 수 없습니다.".into())
+            }
+        })
 }
 
 #[tauri::command]
@@ -79,7 +91,11 @@ pub fn open_rdp(app: tauri::AppHandle, host: String, port: Option<u16>, user: Op
     if !safe(&host, ".-", 100) {
         return Err("원격 데스크톱 주소가 올바르지 않습니다.".into());
     }
-    let mut rdp = format!("full address:s:{}:{}\nprompt for credentials:i:1\nscreen mode id:i:1\n", host, port.unwrap_or(3389));
+    let mut rdp = format!(
+        "full address:s:{}:{}\nprompt for credentials:i:1\nscreen mode id:i:1\n",
+        host,
+        port.unwrap_or(3389)
+    );
     if let Some(u) = user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
         if !safe(u, "._-@\\", 64) {
             return Err("사용자 이름이 올바르지 않습니다.".into());
@@ -88,7 +104,11 @@ pub fn open_rdp(app: tauri::AppHandle, host: String, port: Option<u16>, user: Op
     }
     let file = launch_dir(&app)?.join(format!("{}.rdp", host.replace('.', "-")));
     fs::write(&file, rdp).map_err(|e| e.to_string())?;
-    let ok = Command::new("/usr/bin/open").arg(&file).status().map(|s| s.success()).unwrap_or(false);
+    let ok = Command::new("/usr/bin/open")
+        .arg(&file)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if ok {
         Ok(())
     } else {
@@ -110,8 +130,14 @@ mod tests {
     #[test]
     fn ssh_rules() {
         assert_eq!(ssh_args("dev", None, None).unwrap(), vec!["dev"]);
-        assert_eq!(ssh_args("pve", None, Some("pct enter 110")).unwrap(), vec!["-t", "pve", "pct enter 110"]);
-        assert_eq!(ssh_args("user@192.168.0.20", Some(22), None).unwrap(), vec!["-p", "22", "user@192.168.0.20"]);
+        assert_eq!(
+            ssh_args("pve", None, Some("pct enter 110")).unwrap(),
+            vec!["-t", "pve", "pct enter 110"]
+        );
+        assert_eq!(
+            ssh_args("user@192.168.0.20", Some(22), None).unwrap(),
+            vec!["-p", "22", "user@192.168.0.20"]
+        );
         assert!(ssh_args("-oProxyCommand=x", None, None).is_err());
         assert!(ssh_args("dev; rm -rf /", None, None).is_err());
         assert!(ssh_args("dev", None, Some("ls; reboot")).is_err());

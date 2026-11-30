@@ -1,5 +1,7 @@
 # Proxmox Dashboard
 
+[![CI](https://github.com/RosieOh/Proxmox_ControlPlane/actions/workflows/ci.yml/badge.svg)](https://github.com/RosieOh/Proxmox_ControlPlane/actions/workflows/ci.yml)
+
 Proxmox VE 서버를 한눈에 보고, 필요한 가상환경 이미지를 더 넣을 수 있는 Mac 데스크톱 앱입니다. Tauri 2 + React로 만들었습니다.
 
 Friday의 검은 미니멀·유리 분위기를 따르되, 포인트 색은 **Proxmox 주황**, 상징은 **점으로 된 고리**입니다. 시작 화면(점이 모여 고리가 되고 연결 점검) → 바탕화면(가운데 상태 고리와 상태 문장, 오른쪽 위 서버 위젯) → 아래 **독**에서 앱을 **창**으로 엽니다(끌기·크기 조절·최소화·최대화, 위치 기억). 위쪽 **메뉴바**에 현재 창, 상태 한 줄, 새로고침, 연결 상태, 날짜·시계가 있습니다. 고리 색은 상태를 뜻합니다: 주황 정상 · 노랑 확인 필요 · 빨강 연결 안 됨.
@@ -44,6 +46,13 @@ scripts/setup-token.sh
 npm install
 npm run tauri dev      # 개발 모드
 npm run tauri build    # .app / .dmg 만들기 → src-tauri/target/release/bundle/
+```
+
+PR을 올리면 GitHub Actions(macOS)가 타입 검사 · 화면 빌드 · `cargo fmt --check` · `clippy -D warnings` · `cargo test`를 돌립니다. 올리기 전에 같은 검사를 로컬에서 돌리려면:
+
+```bash
+npx tsc --noEmit && npx vite build
+(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 ```
 
 ## 보안 설계
