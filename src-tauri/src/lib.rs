@@ -211,6 +211,65 @@ async fn pve_get(path: String, state: State<'_, AppState>) -> Result<Value, Stri
     api_get(&pve, &path).await
 }
 
+// ── 내 항목(사용자 정의) ─────────────────────────────────────────────
+// 서버와 무관하게 앱 설정 폴더의 custom.json에 저장합니다.
+
+const CUSTOM_FILE: &str = "custom.json";
+const CUSTOM_MAX_BYTES: usize = 256 * 1024;
+
+#[tauri::command]
+fn load_custom(app: tauri::AppHandle) -> Result<Value, String> {
+    let path = config_dir(&app)?.join(CUSTOM_FILE);
+    match fs::read_to_string(&path) {
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("custom.json 형식 오류: {e}")),
+        Err(_) => Ok(Value::Array(vec![])),
+    }
+}
+
+#[tauri::command]
+fn save_custom(app: tauri::AppHandle, items: Value) -> Result<(), String> {
+    if !items.is_array() {
+        return Err("항목 목록 형식이 아닙니다.".into());
+    }
+    let text = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
+    if text.len() > CUSTOM_MAX_BYTES {
+        return Err("항목이 너무 많습니다 (256KB 초과).".into());
+    }
+    let dir = config_dir(&app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // 쓰다가 끊겨도 기존 파일이 깨지지 않도록 임시 파일에 쓰고 바꿔치기합니다.
+    let tmp = dir.join(format!("{CUSTOM_FILE}.tmp"));
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, dir.join(CUSTOM_FILE)).map_err(|e| e.to_string())
+}
+
+/// host:port에 TCP 연결이 되는지만 봅니다(데이터는 보내지 않음). 성공하면 걸린 ms.
+#[tauri::command]
+async fn check_tcp(host: String, port: u16) -> Result<u64, String> {
+    let host = host.trim().to_string();
+    if host.is_empty() || host.len() > 253 || host.contains(char::is_whitespace) {
+        return Err("주소가 올바르지 않습니다.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::net::{TcpStream, ToSocketAddrs};
+        let addr = (host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|_| "주소를 찾을 수 없습니다.".to_string())?
+            .next()
+            .ok_or("주소를 찾을 수 없습니다.")?;
+        let start = std::time::Instant::now();
+        TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+            .map(|_| start.elapsed().as_millis() as u64)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::ConnectionRefused => "연결 거부 (포트 닫힘)".to_string(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "응답 없음".to_string(),
+                _ => format!("연결 실패: {e}"),
+            })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -218,7 +277,10 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             setup_status,
-            pve_get
+            pve_get,
+            load_custom,
+            save_custom,
+            check_tcp
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
