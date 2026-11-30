@@ -16,6 +16,8 @@ use std::{
 };
 use tauri::{Manager, State};
 
+mod connect;
+
 const KEYCHAIN_SERVICE: &str = "kr.local.proxmoxdashboard";
 
 #[derive(Deserialize)]
@@ -280,7 +282,9 @@ pub fn run() {
             pve_get,
             load_custom,
             save_custom,
-            check_tcp
+            check_tcp,
+            connect::open_ssh,
+            connect::open_rdp
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
