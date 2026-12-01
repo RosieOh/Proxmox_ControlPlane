@@ -1,7 +1,8 @@
 //! 백그라운드 감시: 30초마다 서버를 보고 메뉴 막대 아이콘 색을 바꾸고,
 //! 상황이 **바뀔 때만** macOS 알림을 보냅니다. 창을 닫아도 계속 돕니다.
 //!
-//! 알림 대상: 서버 연결 끊김·복구, 가상환경 꺼짐·켜짐, 백업 실패, 백업 공백(48시간), 저장소 80% 초과.
+//! 알림 대상: 서버 연결 끊김·복구, 가상환경 꺼짐·켜짐, 백업 실패, 백업 공백(48시간), 저장소 80% 초과,
+//! 디스크 SMART 이상(10분마다 확인).
 
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +28,8 @@ const TRAY_ID: &str = "main";
 const INTERVAL: Duration = Duration::from_secs(30);
 /// 마지막 성공 백업이 이만큼 지나면 경고 (화면 src/backup.ts와 같은 기준).
 const BACKUP_STALE_SECS: u64 = 48 * 3600;
+/// SMART는 서버가 디스크를 직접 읽으므로 20번(10분)에 한 번만 봅니다.
+const DISK_EVERY: u32 = 20;
 
 /// 화면에도 같은 내용을 보여 줄 수 있도록 마지막 결과를 들고 있습니다.
 #[derive(Serialize, Clone, Default)]
@@ -116,6 +119,9 @@ struct Memory {
     hot: HashSet<String>,
     last_backup: Option<String>,
     backup_stale: bool,
+    ticks: u32,
+    /// SMART 문제 디스크 (devpath → health). 다음 확인 전까지 경고를 유지합니다.
+    bad_disks: HashMap<String, String>,
 }
 
 struct Snapshot {
@@ -274,7 +280,36 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
         }
     }
 
-    // 5) 메모리
+    // 5) 디스크 SMART (10분마다)
+    if mem.ticks.is_multiple_of(DISK_EVERY)
+        && let Ok(Value::Array(disks)) = api_get(&pve, "/nodes/{node}/disks/list").await
+    {
+        let mut bad = HashMap::new();
+        for d in &disks {
+            let health = d["health"].as_str().unwrap_or_default();
+            if disk_bad(health) {
+                let name = [d["devpath"].as_str(), d["model"].as_str()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !mem.bad_disks.contains_key(&name) {
+                    events.push((
+                        format!("디스크 이상 · {name}"),
+                        format!("SMART 상태가 {health}입니다. 백업을 확인하고 디스크 교체를 준비하세요."),
+                    ));
+                }
+                bad.insert(name, health.to_string());
+            }
+        }
+        mem.bad_disks = bad;
+    }
+    mem.ticks = mem.ticks.wrapping_add(1);
+    for (name, health) in &mem.bad_disks {
+        warnings.push(format!("디스크 {name} {health}"));
+    }
+
+    // 6) 메모리
     let total_mem = node["memory"]["total"].as_u64().unwrap_or(0);
     if total_mem > 0 && alloc_mem > total_mem {
         warnings.push("VM 메모리 합계 초과".into());
@@ -301,6 +336,14 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default()
+}
+
+/// SMART 결과가 문제인지 (화면 src/disks.ts와 같은 기준). PASSED·OK는 정상, 모르는 값은 판정 안 함.
+fn disk_bad(health: &str) -> bool {
+    !matches!(
+        health.trim().to_ascii_uppercase().as_str(),
+        "PASSED" | "OK" | "" | "UNKNOWN" | "N/A"
+    )
 }
 
 /// 마지막 성공 백업이 48시간을 넘었으면 지난 일수. 기록이 없으면 판단하지 않습니다.
