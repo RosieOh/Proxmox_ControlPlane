@@ -2008,3 +2008,37 @@ td.ellipsis {
   color: var(--red);
   font-weight: 600;
 }
+
+/* 알림 기록 */
+.alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.alert-list li {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: 10px;
+}
+.alert-list li.good {
+  border-left-color: var(--green);
+}
+.alert-list strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.alert-list p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+button.danger {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+}
