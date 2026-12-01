@@ -62,3 +62,15 @@ export function level(fraction?: number, warn = 0.7, bad = 0.85): "ok" | "warn" 
   if (fraction >= warn) return "warn";
   return "ok";
 }
+
+/** 지금 기준 상대 시간. 지난 일은 "3시간 전", 앞으로는 "2일 뒤". */
+export function relative(epoch?: number, now = Date.now() / 1000): string {
+  if (!epoch) return "–";
+  const s = Math.round(epoch - now);
+  const a = Math.abs(s);
+  const suffix = s < 0 ? "전" : "뒤";
+  if (a < 60) return s < 0 ? "방금" : "곧";
+  if (a < 3600) return `${Math.floor(a / 60)}분 ${suffix}`;
+  if (a < 86400) return `${Math.floor(a / 3600)}시간 ${suffix}`;
+  return `${Math.floor(a / 86400)}일 ${suffix}`;
+}
