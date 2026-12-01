@@ -1957,3 +1957,6 @@ td.by-host {
 td.stale {
   color: var(--amber);
 }
+.table th {
+  white-space: nowrap;
+}
