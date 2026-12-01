@@ -521,7 +521,9 @@ pub fn run() {
             connect::open_rdp,
             load_access,
             save_access,
-            watch::watch_status
+            watch::watch_status,
+            watch::load_events,
+            watch::clear_events
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
