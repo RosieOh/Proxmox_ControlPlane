@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setupStatus, type SetupStatus } from "./api";
 import { useCustomItems } from "./custom";
 import { guestsOf, useHealth, useNodeStatus, useResources, useStorage } from "./data";
@@ -7,14 +7,16 @@ import { bytes, pct, ratio } from "./format";
 import { Icon } from "./icons";
 import { assemble, MiniOrb, ORB_RGB, OrbWallpaper, satPos, setOrbState, setSatellites, type OrbState } from "./Orb";
 import { Palette } from "./Palette";
-import { Backups } from "./pages/Backups";
-import { CustomPage } from "./pages/Custom";
-import { Guests } from "./pages/Guests";
-import { ImagesPage } from "./pages/Images";
-import { Overview } from "./pages/Overview";
-import { StoragePage } from "./pages/Storage";
 import { APP_META, AppWindow, desktopSize, MENUBAR_H, useWindows, type AppId } from "./wm";
 import "./App.css";
+
+// 창 화면은 열 때 불러옵니다 (그래프 라이브러리가 첫 번들에 들어가지 않게).
+const Backups = lazy(() => import("./pages/Backups").then((m) => ({ default: m.Backups })));
+const CustomPage = lazy(() => import("./pages/Custom").then((m) => ({ default: m.CustomPage })));
+const Guests = lazy(() => import("./pages/Guests").then((m) => ({ default: m.Guests })));
+const ImagesPage = lazy(() => import("./pages/Images").then((m) => ({ default: m.ImagesPage })));
+const Overview = lazy(() => import("./pages/Overview").then((m) => ({ default: m.Overview })));
+const StoragePage = lazy(() => import("./pages/Storage").then((m) => ({ default: m.StoragePage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -258,7 +260,7 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
 
         {wm.wins.map((w) => (
           <AppWindow key={w.id} win={w} wm={wm} dot={w.id === "overview" ? dot : undefined}>
-            {views[w.id]}
+            <Suspense fallback={<div className="muted pad">불러오는 중…</div>}>{views[w.id]}</Suspense>
           </AppWindow>
         ))}
       </main>
