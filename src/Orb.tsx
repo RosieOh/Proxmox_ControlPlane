@@ -74,7 +74,7 @@ for (let i = 0; i < SAT_N; i++) {
 function drawSatellites(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, ts: number, alpha: number) {
   satPos.length = 0;
   if (!sats.length) return;
-  const t = ts / 1000;
+  const t = motionT(ts);
   const tilt = 1.02 + Math.sin(t * 0.3) * 0.06;
   const cosX = Math.cos(tilt);
   const sinX = Math.sin(tilt);
@@ -114,7 +114,17 @@ function drawSatellites(ctx: CanvasRenderingContext2D, cx: number, cy: number, R
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
-const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/**
+ * macOS "동작 줄이기". 켜져 있으면 회전·출렁임·위성 움직임을 멈추고(시간 고정),
+ * 색·위치 변화는 바로 바꾸며, 다시 그리기도 초당 4번으로 줄입니다. 설정을 바꾸면 바로 반영됩니다.
+ */
+const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+let reduced = motionQuery.matches;
+motionQuery.addEventListener("change", (e) => (reduced = e.matches));
+const reduceMotion = () => reduced;
+/** 애니메이션 시간(초). 동작 줄이기면 0에 고정해 모양이 멈춥니다. */
+const motionT = (ts: number) => (reduced ? 0 : ts / 1000);
+const REDUCED_FRAME_MS = 250;
 
 export function setOrbState(s: OrbState) {
   orb.state = s;
@@ -129,9 +139,10 @@ function step(ts: number) {
   if (ts === orb.lastStep) return;
   orb.lastStep = ts;
   const S = STATES[orb.state];
-  orb.amp = lerp(orb.amp, S.amp, 0.08);
-  orb.speed = lerp(orb.speed, S.speed, 0.05);
-  orb.rgb = orb.rgb.map((c, i) => lerp(c, ORB_RGB[orb.state][i], 0.06));
+  const k = reduced ? 1 : 0;
+  orb.amp = lerp(orb.amp, S.amp, k || 0.08);
+  orb.speed = lerp(orb.speed, S.speed, k || 0.05);
+  orb.rgb = orb.rgb.map((c, i) => lerp(c, ORB_RGB[orb.state][i], k || 0.06));
   if (!reduceMotion()) orb.rot += orb.speed;
 }
 
@@ -143,7 +154,7 @@ function draw(
   ts: number,
   { dot = 1, halo = false, alpha = 1 }: { dot?: number; halo?: boolean; alpha?: number } = {},
 ) {
-  const t = ts / 1000;
+  const t = motionT(ts);
   const [r, g, b] = orb.rgb.map(Math.round);
   const asm = orb.assembleStart < 0 ? 1 : easeOut(Math.min(1, (ts - orb.assembleStart) / orb.assembleMs));
   if (halo) {
@@ -199,9 +210,13 @@ function useCanvasLoop(render: (ctx: CanvasRenderingContext2D, c: HTMLCanvasElem
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
     let raf = 0;
+    let last = -Infinity;
     const frame = (ts: number) => {
-      step(ts);
-      fn.current(ctx, c, ts);
+      if (!reduced || ts - last >= REDUCED_FRAME_MS) {
+        last = ts;
+        step(ts);
+        fn.current(ctx, c, ts);
+      }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -239,7 +254,7 @@ export function OrbWallpaper({ target }: { target: { x: number; y: number; r: nu
       c.height = H * dpr;
     }
     const t = tgt.current;
-    const k = 0.06;
+    const k = reduced ? 1 : 0.06;
     const p = cur.current;
     p.x += (t.x - p.x) * k;
     p.y += (t.y - p.y) * k;
