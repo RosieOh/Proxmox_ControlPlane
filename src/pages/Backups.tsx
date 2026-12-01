@@ -86,7 +86,7 @@ export function Backups() {
       </Card>
 
       <Card title="최근 백업 작업">
-        {tasks.error ? (
+        {tasks.error && !tasks.data ? (
           <ErrorBox error={tasks.error} />
         ) : !tasks.data ? (
           <Loading />

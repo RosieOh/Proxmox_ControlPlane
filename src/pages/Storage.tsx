@@ -10,7 +10,7 @@ export function StoragePage() {
   const storage = useStorage();
   const res = useResources();
 
-  if (storage.error) return <ErrorBox error={storage.error} />;
+  if (storage.error && !storage.data) return <ErrorBox error={storage.error} />;
   if (!storage.data) return <Loading />;
 
   const stores = storage.data.filter((s) => s.enabled !== 0).sort((a, b) => a.storage.localeCompare(b.storage));
@@ -111,7 +111,7 @@ function DisksCard() {
   const disks = useDisks();
   return (
     <Card title="물리 디스크 · SMART" extra={<span className="muted small">10분마다 확인</span>}>
-      {disks.error ? (
+      {disks.error && !disks.data ? (
         <ErrorBox error={disks.error} />
       ) : !disks.data ? (
         <Loading />

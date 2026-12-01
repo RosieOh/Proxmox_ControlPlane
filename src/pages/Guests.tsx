@@ -16,7 +16,7 @@ export function Guests({ selected, onSelect }: { selected?: number; onSelect: (v
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<"cards" | "table">("cards");
 
-  if (res.error) return <ErrorBox error={res.error} />;
+  if (res.error && !res.data) return <ErrorBox error={res.error} />;
   if (!res.data) return <Loading />;
 
   const all = guestsOf(res.data);

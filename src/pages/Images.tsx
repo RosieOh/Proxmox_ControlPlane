@@ -120,7 +120,7 @@ export function ImagesPage() {
     }
   };
 
-  if (storage.error) return <ErrorBox error={storage.error} />;
+  if (storage.error && !storage.data) return <ErrorBox error={storage.error} />;
   if (!storage.data) return <Loading />;
 
   return (
