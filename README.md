@@ -48,10 +48,10 @@ npm run tauri dev      # 개발 모드
 npm run tauri build    # .app / .dmg 만들기 → src-tauri/target/release/bundle/
 ```
 
-PR을 올리면 GitHub Actions(macOS)가 타입 검사 · 화면 빌드 · `cargo fmt --check` · `clippy -D warnings` · `cargo test`를 돌립니다. 올리기 전에 같은 검사를 로컬에서 돌리려면:
+PR을 올리면 GitHub Actions(macOS)가 타입 검사 · 화면 테스트(vitest) · 화면 빌드 · `cargo fmt --check` · `clippy -D warnings` · `cargo test`를 돌립니다. 올리기 전에 같은 검사를 로컬에서 돌리려면:
 
 ```bash
-npx tsc --noEmit && npx vite build
+npx tsc --noEmit && npm test && npx vite build
 (cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 ```
 
