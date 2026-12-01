@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { pveGet, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type Task, type VmStatus } from "./api";
+import { pveGet, type Disk, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type Task, type VmStatus } from "./api";
 import { backupWarning } from "./backup";
+import { diskWarnings } from "./disks";
 import { bytes, ratio } from "./format";
 
 export function useNodeStatus() {
@@ -41,6 +42,16 @@ export function useBackupTasks() {
     queryKey: ["backup-tasks"],
     queryFn: () => pveGet<Task[]>("/nodes/{node}/tasks?typefilter=vzdump&limit=30"),
     refetchInterval: 60_000,
+  });
+}
+
+/** 물리 디스크와 SMART. 서버가 디스크를 직접 읽으므로 10분마다만 봅니다. */
+export function useDisks() {
+  return useQuery({
+    queryKey: ["disks"],
+    queryFn: () => pveGet<Disk[]>("/nodes/{node}/disks/list"),
+    refetchInterval: 10 * 60_000,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -149,6 +160,7 @@ export function useHealth(ready: boolean) {
   const res = useResources();
   const storage = useStorage();
   const backups = useBackupTasks();
+  const disks = useDisks();
 
   const vms = guestsOf(res.data).filter(isRunningVm);
   const vmStatus = useQueries({ queries: vms.map((g) => vmStatusQuery(g.vmid)) });
@@ -171,6 +183,7 @@ export function useHealth(ready: boolean) {
   if ((ratio(node.data.memory.used, node.data.memory.total) ?? 0) >= 0.9) messages.push("서버 메모리 사용률이 90%를 넘었습니다");
   const backup = backupWarning(backups.data);
   if (backup) messages.push(backup);
+  messages.push(...diskWarnings(disks.data));
   if (stopped.length) messages.push(`꺼진 가상환경: ${stopped.map((g) => `${g.vmid} ${g.name}`).join(", ")}`);
 
   const running = guests.length - stopped.length;

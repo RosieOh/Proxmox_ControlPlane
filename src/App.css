@@ -1963,3 +1963,35 @@ td.stale {
 .span-all {
   grid-column: 1 / -1;
 }
+
+/* 물리 디스크 SMART */
+.smart {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.smart::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.smart.h-good::before {
+  background: var(--green);
+}
+.smart.h-bad {
+  color: var(--red);
+  font-weight: 600;
+}
+.smart.h-bad::before {
+  background: var(--red);
+}
+td.ellipsis {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
