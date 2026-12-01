@@ -1,29 +1,27 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { pveGet, type Disk, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type Task, type VmStatus } from "./api";
 import { backupWarning } from "./backup";
+import { cached } from "./cache";
+import { bytes, clock, ratio } from "./format";
 import { diskWarnings } from "./disks";
-import { bytes, ratio } from "./format";
 
 export function useNodeStatus() {
   return useQuery({
-    queryKey: ["node-status"],
-    queryFn: () => pveGet<NodeStatus>("/nodes/{node}/status"),
+    ...cached("node-status", () => pveGet<NodeStatus>("/nodes/{node}/status")),
     refetchInterval: 10_000,
   });
 }
 
 export function useResources() {
   return useQuery({
-    queryKey: ["resources"],
-    queryFn: () => pveGet<Resource[]>("/cluster/resources"),
+    ...cached("resources", () => pveGet<Resource[]>("/cluster/resources")),
     refetchInterval: 10_000,
   });
 }
 
 export function useStorage() {
   return useQuery({
-    queryKey: ["storage"],
-    queryFn: () => pveGet<StorageInfo[]>("/nodes/{node}/storage"),
+    ...cached("storage", () => pveGet<StorageInfo[]>("/nodes/{node}/storage")),
     refetchInterval: 30_000,
   });
 }
@@ -39,8 +37,7 @@ export function useNodeRrd(timeframe: "hour" | "day" = "hour") {
 /** 최근 백업 작업 (백업 창과 상태 판단이 같이 씀). */
 export function useBackupTasks() {
   return useQuery({
-    queryKey: ["backup-tasks"],
-    queryFn: () => pveGet<Task[]>("/nodes/{node}/tasks?typefilter=vzdump&limit=30"),
+    ...cached("backup-tasks", () => pveGet<Task[]>("/nodes/{node}/tasks?typefilter=vzdump&limit=30")),
     refetchInterval: 60_000,
   });
 }
@@ -48,8 +45,7 @@ export function useBackupTasks() {
 /** 물리 디스크와 SMART. 서버가 디스크를 직접 읽으므로 10분마다만 봅니다. */
 export function useDisks() {
   return useQuery({
-    queryKey: ["disks"],
-    queryFn: () => pveGet<Disk[]>("/nodes/{node}/disks/list"),
+    ...cached("disks", () => pveGet<Disk[]>("/nodes/{node}/disks/list")),
     refetchInterval: 10 * 60_000,
     staleTime: 5 * 60_000,
   });
@@ -168,7 +164,16 @@ export function useHealth(ready: boolean) {
   const messages: string[] = [];
   const notes: string[] = [];
   if (!ready) return { state: "down" as const, headline: "서버 연결 설정이 필요합니다", messages, notes };
-  if (node.error) return { state: "down" as const, headline: "서버에 연결할 수 없습니다", messages: [String(node.error)], notes };
+  // 연결이 끊겼어도 저장해 둔 값이 있으면 언제 값인지 알려 줍니다.
+  const lastSeen = node.error && node.data ? node.dataUpdatedAt : undefined;
+  if (node.error)
+    return {
+      state: "down" as const,
+      headline: lastSeen ? `서버에 연결할 수 없습니다 · ${clock(lastSeen / 1000)} 값 표시 중` : "서버에 연결할 수 없습니다",
+      messages: [String(node.error)],
+      notes,
+      lastSeen,
+    };
   if (!node.data || !res.data) return { state: "loading" as const, headline: "서버 상태를 확인하는 중", messages, notes };
   notes.push(...healthNotes(vms, new Map(vms.map((g, i) => [g.vmid!, vmStatus[i]?.data]))));
 
