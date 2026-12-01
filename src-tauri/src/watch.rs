@@ -1,7 +1,7 @@
 //! 백그라운드 감시: 30초마다 서버를 보고 메뉴 막대 아이콘 색을 바꾸고,
 //! 상황이 **바뀔 때만** macOS 알림을 보냅니다. 창을 닫아도 계속 돕니다.
 //!
-//! 알림 대상: 서버 연결 끊김·복구, 가상환경 꺼짐·켜짐, 백업 실패, 저장소 80% 초과.
+//! 알림 대상: 서버 연결 끊김·복구, 가상환경 꺼짐·켜짐, 백업 실패, 백업 공백(48시간), 저장소 80% 초과.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -25,6 +25,8 @@ use super::{AppState, api_get};
 
 const TRAY_ID: &str = "main";
 const INTERVAL: Duration = Duration::from_secs(30);
+/// 마지막 성공 백업이 이만큼 지나면 경고 (화면 src/backup.ts와 같은 기준).
+const BACKUP_STALE_SECS: u64 = 48 * 3600;
 
 /// 화면에도 같은 내용을 보여 줄 수 있도록 마지막 결과를 들고 있습니다.
 #[derive(Serialize, Clone, Default)]
@@ -113,6 +115,7 @@ struct Memory {
     guests: HashMap<u64, (String, bool)>,
     hot: HashSet<String>,
     last_backup: Option<String>,
+    backup_stale: bool,
 }
 
 struct Snapshot {
@@ -139,14 +142,10 @@ async fn tick(app: &AppHandle, mem: &mut Memory) {
     if let Some(item) = ws.status_item.lock().ok().and_then(|g| g.clone()) {
         let _ = item.set_text(&snap.headline);
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default();
     let status = WatchStatus {
         state: snap.state.into(),
         headline: snap.headline,
-        checked_at: now,
+        checked_at: now_secs(),
     };
     if let Ok(mut l) = ws.last.lock() {
         *l = status.clone();
@@ -240,20 +239,38 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
         }
     }
 
-    // 4) 백업 실패 (가장 최근 끝난 vzdump 작업)
-    if let Ok(Value::Array(tasks)) = api_get(&pve, "/nodes/{node}/tasks?typefilter=vzdump&limit=5").await
-        && let Some(t) = tasks.iter().find(|t| t["endtime"].is_number())
-    {
-        let upid = t["upid"].as_str().unwrap_or_default().to_string();
-        let ok = t["status"].as_str() == Some("OK");
-        if mem.last_backup.as_deref() != Some(upid.as_str()) {
-            if mem.last_backup.is_some() && !ok {
-                events.push(("백업 실패".into(), t["status"].as_str().unwrap_or("알 수 없는 오류").to_string()));
+    // 4) 백업 실패 (가장 최근 끝난 vzdump 작업) · 백업 공백 (마지막 성공이 48시간 전)
+    if let Ok(Value::Array(tasks)) = api_get(&pve, "/nodes/{node}/tasks?typefilter=vzdump&limit=30").await {
+        if let Some(t) = tasks.iter().find(|t| t["endtime"].is_number()) {
+            let upid = t["upid"].as_str().unwrap_or_default().to_string();
+            let ok = t["status"].as_str() == Some("OK");
+            if mem.last_backup.as_deref() != Some(upid.as_str()) {
+                if mem.last_backup.is_some() && !ok {
+                    events.push(("백업 실패".into(), t["status"].as_str().unwrap_or("알 수 없는 오류").to_string()));
+                }
+                mem.last_backup = Some(upid);
             }
-            mem.last_backup = Some(upid);
+            if !ok {
+                warnings.push("최근 백업 실패".into());
+            }
         }
-        if !ok {
-            warnings.push("최근 백업 실패".into());
+        let last_ok = tasks
+            .iter()
+            .filter(|t| t["status"].as_str() == Some("OK"))
+            .filter_map(|t| t["endtime"].as_u64())
+            .max();
+        match stale_days(now_secs(), last_ok) {
+            Some(days) => {
+                warnings.push(format!("마지막 백업 {days}일 전"));
+                if !mem.backup_stale {
+                    events.push((
+                        format!("백업이 {days}일째 없습니다"),
+                        "마지막 성공 백업 후 48시간이 지났습니다. 서버 전원과 백업 일정을 확인하세요.".into(),
+                    ));
+                }
+                mem.backup_stale = true;
+            }
+            None => mem.backup_stale = false,
         }
     }
 
@@ -277,6 +294,19 @@ async fn check(app: &AppHandle, mem: &mut Memory) -> Snapshot {
             events,
         }
     }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+/// 마지막 성공 백업이 48시간을 넘었으면 지난 일수. 기록이 없으면 판단하지 않습니다.
+fn stale_days(now: u64, last_ok: Option<u64>) -> Option<u64> {
+    let age = now.checked_sub(last_ok?)?;
+    (age > BACKUP_STALE_SECS).then_some(age / 86_400)
 }
 
 fn short(s: &str) -> String {
