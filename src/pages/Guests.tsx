@@ -4,7 +4,7 @@ import { openRdp, openSsh, openWebConsole, sshCommand, useAccess, useSaveAccess,
 import { Icon } from "../icons";
 import { pveGet, type GuestKind, type Resource, type RrdPoint, type Snapshot } from "../api";
 import { useCustomItems } from "../custom";
-import { guestsOf, HOST_MEM_NOTE, memView, useMemSource, useResources } from "../data";
+import { allocation, guestsOf, HOST_MEM_NOTE, memView, useMemSource, useNodeStatus, useResources, useStorage } from "../data";
 import { bytes, dateTime, level, pct, rate, ratio, uptime } from "../format";
 import { Card, ErrorBox, Loading, MiniBar, Status, TimeChart } from "../ui";
 import { CustomTile } from "./Custom";
@@ -50,6 +50,8 @@ export function Guests({ selected, onSelect }: { selected?: number; onSelect: (v
         </div>
       </div>
 
+      <AllocStrip guests={all} running={running} />
+
       <div className={current ? "split" : ""}>
         {view === "cards" ? (
           <div className="guest-grid">
@@ -64,6 +66,34 @@ export function Guests({ selected, onSelect }: { selected?: number; onSelect: (v
         )}
         {current && <GuestDetail key={current.id} guest={current} onClose={() => onSelect(undefined)} />}
       </div>
+    </div>
+  );
+}
+
+/** 가상환경에 나눠 준 자원 합계 (서버 대비). */
+function AllocStrip({ guests, running }: { guests: Resource[]; running: number }) {
+  const node = useNodeStatus();
+  const storage = useStorage();
+  const ssd = storage.data?.find((s) => s.storage === "local-lvm");
+  const items = allocation(guests, node.data, ssd);
+  const over = items.filter((i) => i.level !== "ok").map((i) => i.label);
+  return (
+    <div className="alloc-strip" title={over.length ? `서버보다 많이 나눠 준 항목: ${over.join(", ")}` : undefined}>
+      <div className="alloc-item">
+        <span className="alloc-label">실행</span>
+        <strong className="mono">
+          {running} / {guests.length}
+        </strong>
+      </div>
+      {items.map((i) => (
+        <div className={`alloc-item lv-${i.fraction == null ? "none" : i.level}`} key={i.label}>
+          <span className="alloc-label">{i.label} 할당</span>
+          <strong className="mono">{i.text}</strong>
+          <div className="bar thin">
+            <i style={{ width: `${Math.min(1, i.fraction ?? 0) * 100}%` }} />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
