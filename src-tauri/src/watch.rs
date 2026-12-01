@@ -312,3 +312,22 @@ fn stale_days(now: u64, last_ok: Option<u64>) -> Option<u64> {
 fn short(s: &str) -> String {
     s.chars().take(120).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::stale_days;
+
+    const H: u64 = 3600;
+    const NOW: u64 = 1_800_000_000;
+
+    #[test]
+    fn backup_staleness() {
+        assert_eq!(stale_days(NOW, Some(NOW - 47 * H)), None);
+        assert_eq!(stale_days(NOW, Some(NOW - 48 * H)), None);
+        assert_eq!(stale_days(NOW, Some(NOW - 49 * H)), Some(2));
+        assert_eq!(stale_days(NOW, Some(NOW - (9 * 24 + 3) * H)), Some(9));
+        // 기록 없음·시계가 뒤로 간 경우는 판단하지 않음
+        assert_eq!(stale_days(NOW, None), None);
+        assert_eq!(stale_days(NOW, Some(NOW + H)), None);
+    }
+}
