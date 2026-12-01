@@ -77,6 +77,31 @@ export function memView(g: Resource, source?: MemSource): { fraction?: number; t
   return { fraction: f == null ? undefined : Math.min(1, f), text: `${bytes(g.mem)} / ${total}`, byHost: false };
 }
 
+export type AllocLevel = "ok" | "warn" | "bad";
+export type AllocItem = { label: string; used: number; cap?: number; fraction?: number; level: AllocLevel; text: string };
+
+const levelOf = (f: number | undefined, warn: number, bad: number): AllocLevel => (f == null ? "ok" : f >= bad ? "bad" : f >= warn ? "warn" : "ok");
+
+/**
+ * 가상환경에 나눠 준 자원 합계와 서버 대비 비율.
+ * 기준(시스템 현황 '자원 할당'과 같음): vCPU 1.5배·3배, 메모리 90%·100%, 디스크(thin) 1.5배·3배.
+ */
+export function allocation(guests: Resource[], node?: NodeStatus, ssd?: StorageInfo): AllocItem[] {
+  const sum = (k: "maxcpu" | "maxmem" | "maxdisk") => guests.reduce((s, g) => s + (g[k] ?? 0), 0);
+  const cpu = sum("maxcpu");
+  const mem = sum("maxmem");
+  const disk = sum("maxdisk");
+  const cpus = node?.cpuinfo.cpus;
+  const fc = ratio(cpu, cpus);
+  const fm = ratio(mem, node?.memory.total);
+  const fd = ratio(disk, ssd?.total);
+  return [
+    { label: "vCPU", used: cpu, cap: cpus, fraction: fc, level: levelOf(fc, 1.5, 3), text: cpus ? `${cpu} / ${cpus}스레드` : `${cpu}` },
+    { label: "메모리", used: mem, cap: node?.memory.total, fraction: fm, level: levelOf(fm, 0.9, 1), text: node ? `${bytes(mem, 0)} / ${bytes(node.memory.total, 0)}` : bytes(mem, 0) },
+    { label: "디스크", used: disk, cap: ssd?.total, fraction: fd, level: levelOf(fd, 1.5, 3), text: ssd ? `${bytes(disk, 0)} / SSD ${bytes(ssd.total, 0)}` : bytes(disk, 0) },
+  ];
+}
+
 export function nodeChart(points?: RrdPoint[]) {
   return (points ?? [])
     .filter((p) => p.cpu != null)
