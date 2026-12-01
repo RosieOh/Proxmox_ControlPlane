@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setupStatus, type SetupStatus } from "./api";
+import { useUnread } from "./alerts";
 import { useCustomItems } from "./custom";
 import { guestsOf, useHealth, useNodeStatus, useResources, useStorage } from "./data";
 import { bytes, pct, ratio } from "./format";
@@ -16,6 +17,7 @@ const CustomPage = lazy(() => import("./pages/Custom").then((m) => ({ default: m
 const Guests = lazy(() => import("./pages/Guests").then((m) => ({ default: m.Guests })));
 const ImagesPage = lazy(() => import("./pages/Images").then((m) => ({ default: m.ImagesPage })));
 const Overview = lazy(() => import("./pages/Overview").then((m) => ({ default: m.Overview })));
+const AlertsPage = lazy(() => import("./pages/Alerts").then((m) => ({ default: m.AlertsPage })));
 const StoragePage = lazy(() => import("./pages/Storage").then((m) => ({ default: m.StoragePage })));
 
 const queryClient = new QueryClient({
@@ -140,6 +142,7 @@ const DESKTOP: { id: AppId; icon: () => ReactNode }[] = [
   { id: "images", icon: Icon.disc },
   { id: "backups", icon: Icon.backup },
   { id: "custom", icon: Icon.custom },
+  { id: "alerts", icon: Icon.bell },
 ];
 
 const ICON_LABEL: Record<AppId, string> = {
@@ -149,6 +152,7 @@ const ICON_LABEL: Record<AppId, string> = {
   images: "이미지",
   backups: "백업",
   custom: "내 항목",
+  alerts: "알림",
 };
 
 function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }) {
@@ -186,7 +190,7 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
     setSatellites(guestsOf(res.data).map((g) => ({ id: g.vmid!, name: g.name ?? "", on: g.status === "running", load: g.cpu ?? 0 })));
   }, [res.data]);
 
-  // 단축키: ⌘K 빠른 실행 · ⌘1~6 앱 · ⌘R 새로고침
+  // 단축키: ⌘K 빠른 실행 · ⌘1~7 앱 · ⌘R 새로고침
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
@@ -210,7 +214,9 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
   }, [refresh, wm]);
 
   const stopped = guestsOf(res.data).filter((g) => g.status !== "running").length;
-  const badge: Partial<Record<AppId, number>> = { guests: stopped || undefined };
+  const alertsWin = wm.wins.find((w) => w.id === "alerts");
+  const unread = useUnread(!!alertsWin && !alertsWin.min && wm.active === "alerts");
+  const badge: Partial<Record<AppId, number>> = { guests: stopped || undefined, alerts: unread || undefined };
   const dot = `rgb(${ORB_RGB[health.state].join(",")})`;
 
   const views: Record<AppId, ReactNode> = {
@@ -233,6 +239,7 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
     images: <ImagesPage />,
     backups: <Backups />,
     custom: <CustomPage />,
+    alerts: <AlertsPage />,
   };
 
   // 고리 아래 상태 문장 위치 (바탕화면 좌표)

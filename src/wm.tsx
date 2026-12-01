@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Friday의 창 관리자(windows store)를 React 훅으로 옮긴 것. */
-export type AppId = "overview" | "guests" | "storage" | "images" | "backups" | "custom";
+export type AppId = "overview" | "guests" | "storage" | "images" | "backups" | "custom" | "alerts";
 
 export const APP_META: Record<AppId, { title: string; w: number; h: number }> = {
   overview: { title: "시스템 현황", w: 1080, h: 740 },
@@ -10,6 +10,7 @@ export const APP_META: Record<AppId, { title: string; w: number; h: number }> = 
   images: { title: "이미지", w: 920, h: 640 },
   backups: { title: "백업", w: 860, h: 620 },
   custom: { title: "내 항목", w: 880, h: 620 },
+  alerts: { title: "알림 기록", w: 620, h: 620 },
 };
 
 export type Win = { id: AppId; x: number; y: number; w: number; h: number; z: number; min: boolean; max: boolean };

@@ -4,7 +4,7 @@
 //! 알림 대상: 서버 연결 끊김·복구, 가상환경 꺼짐·켜짐, 백업 실패, 백업 공백(48시간), 저장소 80% 초과,
 //! 디스크 SMART 이상(10분마다 확인).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -39,16 +39,65 @@ pub struct WatchStatus {
     pub checked_at: u64,
 }
 
+/// 알림 기록 한 건. 알림 받기를 꺼도 기록은 남깁니다.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EventRecord {
+    pub at: u64,
+    pub title: String,
+    pub body: String,
+}
+
+const EVENTS_FILE: &str = "events.json";
+/// 오래된 것부터 지워 최근 200건만 둡니다.
+const EVENTS_MAX: usize = 200;
+
 #[derive(Default)]
 pub struct WatchState {
     notify: AtomicBool,
     last: Mutex<WatchStatus>,
     status_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    events: Mutex<Vec<EventRecord>>,
 }
 
 #[tauri::command]
 pub fn watch_status(state: tauri::State<'_, WatchState>) -> WatchStatus {
     state.last.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+/// 알림 기록 (오래된 것 → 최근 순).
+#[tauri::command]
+pub fn load_events(state: tauri::State<'_, WatchState>) -> Vec<EventRecord> {
+    state.events.lock().map(|e| e.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn clear_events(app: AppHandle, state: tauri::State<'_, WatchState>) -> Result<(), String> {
+    let mut ev = state.events.lock().map_err(|e| e.to_string())?;
+    ev.clear();
+    save_events(&app, &ev)
+}
+
+fn events_path<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join(EVENTS_FILE))
+}
+
+fn save_events<R: Runtime>(app: &AppHandle<R>, ev: &[EventRecord]) -> Result<(), String> {
+    let path = events_path(app).ok_or("설정 폴더를 찾을 수 없습니다.")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string(ev).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// 기록에 더하고 최대 개수를 넘으면 오래된 것부터 버립니다.
+fn push_capped(ev: &mut Vec<EventRecord>, rec: EventRecord, max: usize) {
+    ev.push(rec);
+    if ev.len() > max {
+        let extra = ev.len() - max;
+        ev.drain(..extra);
+    }
 }
 
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
@@ -101,6 +150,13 @@ fn icon(state: &str) -> Image<'static> {
 }
 
 pub fn start(app: AppHandle) {
+    // 지난 기록 불러오기 (형식이 깨졌으면 빈 기록으로 시작)
+    if let Some(text) = events_path(&app).and_then(|p| std::fs::read_to_string(p).ok())
+        && let Ok(ev) = serde_json::from_str::<Vec<EventRecord>>(&text)
+        && let Ok(mut slot) = app.state::<WatchState>().events.lock()
+    {
+        *slot = ev;
+    }
     tauri::async_runtime::spawn(async move {
         let mut mem = Memory::default();
         loop {
@@ -134,9 +190,25 @@ async fn tick(app: &AppHandle, mem: &mut Memory) {
     let snap = check(app, mem).await;
     let ws = app.state::<WatchState>();
 
-    if mem.primed && ws.notify.load(Ordering::Relaxed) {
-        for (title, body) in &snap.events {
-            let _ = app.notification().builder().title(title).body(body).show();
+    if mem.primed && !snap.events.is_empty() {
+        if ws.notify.load(Ordering::Relaxed) {
+            for (title, body) in &snap.events {
+                let _ = app.notification().builder().title(title).body(body).show();
+            }
+        }
+        // 알림 받기를 꺼도 기록은 남깁니다.
+        if let Ok(mut ev) = ws.events.lock() {
+            let at = now_secs();
+            for (title, body) in &snap.events {
+                let rec = EventRecord {
+                    at,
+                    title: title.clone(),
+                    body: body.clone(),
+                };
+                push_capped(&mut ev, rec.clone(), EVENTS_MAX);
+                let _ = app.emit("watch-event", rec);
+            }
+            let _ = save_events(app, &ev);
         }
     }
     mem.primed = true;
@@ -358,7 +430,7 @@ fn short(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_bad, stale_days};
+    use super::{EventRecord, disk_bad, push_capped, stale_days};
 
     const H: u64 = 3600;
     const NOW: u64 = 1_800_000_000;
@@ -382,5 +454,19 @@ mod tests {
         assert!(!disk_bad(""));
         assert!(disk_bad("FAILED"));
         assert!(disk_bad("FAILING_NOW"));
+    }
+
+    #[test]
+    fn events_capped() {
+        let rec = |at| EventRecord {
+            at,
+            title: format!("t{at}"),
+            body: String::new(),
+        };
+        let mut ev = Vec::new();
+        for at in 0..5 {
+            push_capped(&mut ev, rec(at), 3);
+        }
+        assert_eq!(ev.iter().map(|e| e.at).collect::<Vec<_>>(), vec![2, 3, 4]);
     }
 }
