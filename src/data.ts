@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { pveGet, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type VmStatus } from "./api";
+import { pveGet, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type Task, type VmStatus } from "./api";
+import { backupWarning } from "./backup";
 import { bytes, ratio } from "./format";
 
 export function useNodeStatus() {
@@ -30,6 +31,15 @@ export function useNodeRrd(timeframe: "hour" | "day" = "hour") {
   return useQuery({
     queryKey: ["node-rrd", timeframe],
     queryFn: () => pveGet<RrdPoint[]>(`/nodes/{node}/rrddata?timeframe=${timeframe}&cf=AVERAGE`),
+    refetchInterval: 60_000,
+  });
+}
+
+/** 최근 백업 작업 (백업 창과 상태 판단이 같이 씀). */
+export function useBackupTasks() {
+  return useQuery({
+    queryKey: ["backup-tasks"],
+    queryFn: () => pveGet<Task[]>("/nodes/{node}/tasks?typefilter=vzdump&limit=30"),
     refetchInterval: 60_000,
   });
 }
@@ -138,6 +148,7 @@ export function useHealth(ready: boolean) {
   const node = useNodeStatus();
   const res = useResources();
   const storage = useStorage();
+  const backups = useBackupTasks();
 
   const vms = guestsOf(res.data).filter(isRunningVm);
   const vmStatus = useQueries({ queries: vms.map((g) => vmStatusQuery(g.vmid)) });
@@ -158,6 +169,8 @@ export function useHealth(ready: boolean) {
     if (s.active && f != null && f >= 0.8) messages.push(`${s.storage} 사용률 ${Math.round(f * 100)}%`);
   }
   if ((ratio(node.data.memory.used, node.data.memory.total) ?? 0) >= 0.9) messages.push("서버 메모리 사용률이 90%를 넘었습니다");
+  const backup = backupWarning(backups.data);
+  if (backup) messages.push(backup);
   if (stopped.length) messages.push(`꺼진 가상환경: ${stopped.map((g) => `${g.vmid} ${g.name}`).join(", ")}`);
 
   const running = guests.length - stopped.length;
