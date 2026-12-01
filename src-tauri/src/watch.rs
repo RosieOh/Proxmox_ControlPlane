@@ -430,7 +430,7 @@ fn short(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_bad, stale_days};
+    use super::{EventRecord, disk_bad, push_capped, stale_days};
 
     const H: u64 = 3600;
     const NOW: u64 = 1_800_000_000;
@@ -454,5 +454,19 @@ mod tests {
         assert!(!disk_bad(""));
         assert!(disk_bad("FAILED"));
         assert!(disk_bad("FAILING_NOW"));
+    }
+
+    #[test]
+    fn events_capped() {
+        let rec = |at| EventRecord {
+            at,
+            title: format!("t{at}"),
+            body: String::new(),
+        };
+        let mut ev = Vec::new();
+        for at in 0..5 {
+            push_capped(&mut ev, rec(at), 3);
+        }
+        assert_eq!(ev.iter().map(|e| e.at).collect::<Vec<_>>(), vec![2, 3, 4]);
     }
 }
