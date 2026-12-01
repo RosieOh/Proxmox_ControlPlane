@@ -1,4 +1,5 @@
-import { guestsOf, STORAGE_LABEL, useResources, useStorage } from "../data";
+import { guestsOf, STORAGE_LABEL, useDisks, useResources, useStorage } from "../data";
+import { DISK_KIND, diskHealth } from "../disks";
 import { bytes, ratio } from "../format";
 import { Card, ErrorBox, Loading, Meter } from "../ui";
 
@@ -40,6 +41,8 @@ export function StoragePage() {
         ))}
       </div>
 
+      <DisksCard />
+
       <Card title="가상환경별 디스크 (약속한 크기)">
         <table className="table compact">
           <thead>
@@ -67,6 +70,63 @@ export function StoragePage() {
         </table>
       </Card>
     </div>
+  );
+}
+
+const HEALTH_TEXT = { good: "정상", bad: "문제", unknown: "알 수 없음" } as const;
+
+/** 서버의 물리 디스크와 SMART 상태. */
+function DisksCard() {
+  const disks = useDisks();
+  return (
+    <Card title="물리 디스크 · SMART" extra={<span className="muted small">10분마다 확인</span>}>
+      {disks.error ? (
+        <ErrorBox error={disks.error} />
+      ) : !disks.data ? (
+        <Loading />
+      ) : disks.data.length === 0 ? (
+        <div className="muted pad">디스크 정보 없음</div>
+      ) : (
+        <table className="table compact">
+          <thead>
+            <tr>
+              <th>장치</th>
+              <th>종류</th>
+              <th>모델</th>
+              <th className="r">크기</th>
+              <th>쓰임새</th>
+              <th>SMART</th>
+              <th className="r" title="Proxmox 웹 UI의 Wearout 값 그대로 (SSD)">Wearout</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...disks.data]
+              .sort((a, b) => a.devpath.localeCompare(b.devpath))
+              .map((d) => {
+                const h = diskHealth(d);
+                return (
+                  <tr key={d.devpath}>
+                    <td className="mono">{d.devpath}</td>
+                    <td>{DISK_KIND[d.type ?? ""] ?? d.type ?? "–"}</td>
+                    <td className="ellipsis" title={d.serial ? `S/N ${d.serial}` : undefined}>
+                      {d.model ?? "–"}
+                    </td>
+                    <td className="r mono">{bytes(d.size, 0)}</td>
+                    <td className="muted">{d.used ?? "–"}</td>
+                    <td>
+                      <span className={`smart h-${h}`} title={d.health}>
+                        {HEALTH_TEXT[h]}
+                        {h === "bad" && d.health ? ` · ${d.health}` : ""}
+                      </span>
+                    </td>
+                    <td className="r mono">{typeof d.wearout === "number" ? `${d.wearout}%` : "–"}</td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      )}
+    </Card>
   );
 }
 

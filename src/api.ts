@@ -53,6 +53,23 @@ export type VmStatus = {
   ballooninfo?: { actual?: number; max_mem?: number; total_mem?: number; free_mem?: number };
 };
 
+/** /nodes/{node}/disks/list — 물리 디스크와 SMART 요약. */
+export type Disk = {
+  devpath: string;
+  type?: string;
+  model?: string;
+  serial?: string;
+  vendor?: string;
+  size?: number;
+  /** PASSED · OK · UNKNOWN · FAILED 등 smartctl 결과 */
+  health?: string;
+  /** Proxmox가 보여 주는 Wearout 값 (SSD), 없으면 "N/A" */
+  wearout?: number | string;
+  rpm?: number;
+  /** 쓰임새: LVM, ZFS, ext4, partitions … */
+  used?: string;
+};
+
 export type StorageInfo = {
   storage: string;
   type: string;
