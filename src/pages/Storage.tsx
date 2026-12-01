@@ -1,5 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
+import { pveGet } from "../api";
 import { guestsOf, STORAGE_LABEL, useDisks, useResources, useStorage } from "../data";
 import { DISK_KIND, diskHealth } from "../disks";
+import { forecastFull, forecastLevel, MIN_SPAN_DAYS, type StoragePoint } from "../forecast";
 import { bytes, ratio } from "../format";
 import { Card, ErrorBox, Loading, Meter } from "../ui";
 
@@ -19,14 +22,17 @@ export function StoragePage() {
         {stores.map((s) => (
           <Card key={s.storage} title={`${s.storage} · ${STORAGE_LABEL[s.storage] ?? s.type}`} extra={<span className="kind">{s.type}</span>}>
             {s.active && s.total ? (
-              <Meter
-                label="사용"
-                fraction={ratio(s.used, s.total)}
-                detail={`${bytes(s.used)} 사용 · ${bytes(s.avail)} 남음 · 전체 ${bytes(s.total, 0)}`}
-                warn={0.7}
-                bad={0.8}
-                note={s.type === "lvmthin" ? "thin 풀이 가득 차면 이 저장소의 모든 VM이 멈춥니다." : undefined}
-              />
+              <>
+                <Meter
+                  label="사용"
+                  fraction={ratio(s.used, s.total)}
+                  detail={`${bytes(s.used)} 사용 · ${bytes(s.avail)} 남음 · 전체 ${bytes(s.total, 0)}`}
+                  warn={0.7}
+                  bad={0.8}
+                  note={s.type === "lvmthin" ? "thin 풀이 가득 차면 이 저장소의 모든 VM이 멈춥니다." : undefined}
+                />
+                <ForecastLine storage={s.storage} />
+              </>
             ) : (
               <div className="muted">비활성</div>
             )}
@@ -69,6 +75,31 @@ export function StoragePage() {
           </tbody>
         </table>
       </Card>
+    </div>
+  );
+}
+
+/** 최근 30일 추세로 가득 찰 때까지 남은 날. */
+function ForecastLine({ storage }: { storage: string }) {
+  const rrd = useQuery({
+    queryKey: ["storage-rrd", storage],
+    queryFn: () => pveGet<StoragePoint[]>(`/nodes/{node}/storage/${storage}/rrddata?timeframe=month&cf=AVERAGE`),
+    refetchInterval: 30 * 60_000,
+    staleTime: 10 * 60_000,
+  });
+  if (!rrd.data) return null;
+  const f = forecastFull(rrd.data);
+  const lv = forecastLevel(f);
+  const text = !f
+    ? `추세 예측은 ${MIN_SPAN_DAYS}일치 기록이 쌓이면 보입니다`
+    : f.kind === "full-now"
+      ? "이미 가득 찼습니다"
+      : f.kind === "steady"
+        ? "최근 30일 동안 거의 늘지 않았습니다"
+        : `약 ${f.days < 1 ? "하루 안에" : `${Math.round(f.days)}일 뒤`} 가득 참 · 하루 +${bytes(f.perDay)}`;
+  return (
+    <div className={`forecast lv-${lv}`} title="최근 30일 사용량을 직선으로 이어 본 추세입니다. 백업 정리·VM 추가에 따라 바뀝니다.">
+      {text}
     </div>
   );
 }
