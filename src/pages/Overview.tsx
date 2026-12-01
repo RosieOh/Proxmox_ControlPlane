@@ -176,7 +176,7 @@ export function Overview({
             전체 보기 →
           </button>
         </div>
-        {res.error ? (
+        {res.error && !res.data ? (
           <div className="chart-empty">연결 안 됨</div>
         ) : !res.data ? (
           <Loading />

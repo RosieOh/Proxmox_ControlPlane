@@ -4,7 +4,7 @@ import { setupStatus, type SetupStatus } from "./api";
 import { useUnread } from "./alerts";
 import { useCustomItems } from "./custom";
 import { guestsOf, useHealth, useNodeStatus, useResources, useStorage } from "./data";
-import { bytes, pct, ratio } from "./format";
+import { bytes, clock, pct, ratio } from "./format";
 import { Icon } from "./icons";
 import { assemble, MiniOrb, ORB_RGB, OrbWallpaper, satPos, setOrbState, setSatellites, type OrbState } from "./Orb";
 import { Palette } from "./Palette";
@@ -99,9 +99,9 @@ function Splash({ setup, setupError, onDone }: { setup?: SetupStatus; setupError
       push(s?.ready ? { text: "연결 설정 · 키체인 토큰 확인", ok: true } : { text: "연결 설정 필요", ok: null });
       await wait(320);
       if (s?.ready) {
-        await until(() => !!live.current.node.data || !!live.current.node.error, 4500);
+        await until(() => live.current.node.isFetchedAfterMount || !!live.current.node.error, 4500);
         const n = live.current.node;
-        push(n.data ? { text: `${s.node} 연결 · ${n.data.pveversion.split("/").slice(0, 2).join(" ").replace("pve-manager", "Proxmox VE")}`, ok: true } : { text: "서버에 연결할 수 없음", ok: false });
+        push(n.isFetchedAfterMount && n.data && !n.error ? { text: `${s.node} 연결 · ${n.data.pveversion.split("/").slice(0, 2).join(" ").replace("pve-manager", "Proxmox VE")}`, ok: true } : { text: n.data ? "서버에 연결할 수 없음 · 마지막 값 표시" : "서버에 연결할 수 없음", ok: false });
         await wait(320);
         const g = guestsOf(live.current.res.data);
         if (g.length) push({ text: `가상환경 ${g.filter((x) => x.status === "running").length} / ${g.length} 실행 중`, ok: true });
@@ -252,9 +252,14 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
   const anyOpen = wm.wins.some((w) => !w.min);
 
   return (
-    <div className="shell-os">
+    <div className={`shell-os ${health.lastSeen ? "stale" : ""}`}>
       <MenuBar wm={wm} setup={setup} state={health.state} headline={health.headline} notes={health.notes} onRetry={onRetry} />
       <main className="desktop">
+        {health.lastSeen && (
+          <div className="stale-ribbon" role="status">
+            서버에 연결할 수 없어 <b>{clock(health.lastSeen / 1000)}</b>에 받은 값을 보여 주고 있습니다. 다시 연결되면 자동으로 바뀝니다.
+          </div>
+        )}
         <div className={`orb-caption ${anyOpen ? "dim" : ""}`} style={{ top: cap }}>
           <span className="cap-node">{setup.node ?? "pve"}</span>
           <strong>{health.headline}</strong>
@@ -421,9 +426,17 @@ function MenuBar({
   }, []);
 
   const online = !node.error && !!node.data;
+  const stale = !!node.error && !!node.data;
   const connText = useMemo(
-    () => (online ? setup.base_url?.replace(/^https:\/\//, "").replace(/:8006$/, "") : setup.ready ? "연결 안 됨" : "설정 필요"),
-    [online, setup],
+    () =>
+      online
+        ? setup.base_url?.replace(/^https:\/\//, "").replace(/:8006$/, "")
+        : stale
+          ? `연결 끊김 · 마지막 ${clock(node.dataUpdatedAt / 1000)}`
+          : setup.ready
+            ? "연결 안 됨"
+            : "설정 필요",
+    [online, stale, setup, node.dataUpdatedAt],
   );
   const activeTitle = wm.active ? APP_META[wm.active].title : "바탕화면";
 
