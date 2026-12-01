@@ -358,7 +358,7 @@ fn short(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::stale_days;
+    use super::{disk_bad, stale_days};
 
     const H: u64 = 3600;
     const NOW: u64 = 1_800_000_000;
@@ -372,5 +372,15 @@ mod tests {
         // 기록 없음·시계가 뒤로 간 경우는 판단하지 않음
         assert_eq!(stale_days(NOW, None), None);
         assert_eq!(stale_days(NOW, Some(NOW + H)), None);
+    }
+
+    #[test]
+    fn smart_health() {
+        assert!(!disk_bad("PASSED"));
+        assert!(!disk_bad(" ok "));
+        assert!(!disk_bad("UNKNOWN"));
+        assert!(!disk_bad(""));
+        assert!(disk_bad("FAILED"));
+        assert!(disk_bad("FAILING_NOW"));
     }
 }
