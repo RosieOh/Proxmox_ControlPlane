@@ -31,9 +31,9 @@ export function writeCache<T>(key: string, data: T, now = Date.now()) {
 /**
  * useQuery 옵션: 저장된 값을 처음 값으로 쓰고(받은 시각 그대로), 새로 받으면 저장합니다.
  * 처음 값의 시각이 과거라 화면을 열면 바로 새로 받습니다.
+ * 저장소는 쿼리를 처음 만들 때만 읽습니다 (화면을 그릴 때마다 읽지 않게 함수로 넘김).
  */
 export function cached<T>(key: string, fetch: () => Promise<T>) {
-  const hit = readCache<T>(key);
   return {
     queryKey: [key],
     queryFn: async () => {
@@ -41,7 +41,7 @@ export function cached<T>(key: string, fetch: () => Promise<T>) {
       writeCache(key, data);
       return data;
     },
-    initialData: hit?.data,
-    initialDataUpdatedAt: hit?.at,
+    initialData: () => readCache<T>(key)?.data,
+    initialDataUpdatedAt: () => readCache<T>(key)?.at,
   };
 }
