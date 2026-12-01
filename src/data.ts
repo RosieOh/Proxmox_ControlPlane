@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { pveGet, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type VmStatus } from "./api";
 import { bytes, ratio } from "./format";
 
@@ -54,16 +54,29 @@ export function memSourceOf(s?: VmStatus): MemSource | undefined {
   return b?.total_mem && b.free_mem != null ? "guest" : "host";
 }
 
+const vmStatusQuery = (vmid?: number) => ({
+  queryKey: ["vm-status", vmid],
+  queryFn: () => pveGet<VmStatus>(`/nodes/{node}/qemu/${vmid}/status/current`),
+  refetchInterval: 30_000,
+  staleTime: 20_000,
+});
+
+const isRunningVm = (g: Resource) => g.type === "qemu" && g.status === "running";
+
 export function useMemSource(g: Resource): MemSource | undefined {
-  const vm = g.type === "qemu" && g.status === "running";
-  const q = useQuery({
-    queryKey: ["vm-status", g.vmid],
-    queryFn: () => pveGet<VmStatus>(`/nodes/{node}/qemu/${g.vmid}/status/current`),
-    enabled: vm,
-    refetchInterval: 30_000,
-    staleTime: 20_000,
-  });
+  const vm = isRunningVm(g);
+  const q = useQuery({ ...vmStatusQuery(g.vmid), enabled: vm });
   return vm ? memSourceOf(q.data) : "guest";
+}
+
+/**
+ * 참고: 문제는 아니지만 알아 둘 것 (고리 색은 바꾸지 않음).
+ * 지금은 메모리를 게스트 안에서 받지 못해 할당 기준으로만 보이는 VM.
+ */
+export function healthNotes(guests: Resource[], statuses: Map<number, VmStatus | undefined>): string[] {
+  return guests
+    .filter((g) => isRunningVm(g) && memSourceOf(statuses.get(g.vmid!)) === "host")
+    .map((g) => `${[g.vmid, g.name].filter(Boolean).join(" ")} 메모리는 할당 기준으로만 보임 (메모리 풍선 꺼짐)`);
 }
 
 export const HOST_MEM_NOTE = "게스트 안 사용량을 받지 못해 할당량만 표시합니다 (메모리 풍선 꺼짐 또는 드라이버 없음).";
@@ -126,10 +139,15 @@ export function useHealth(ready: boolean) {
   const res = useResources();
   const storage = useStorage();
 
+  const vms = guestsOf(res.data).filter(isRunningVm);
+  const vmStatus = useQueries({ queries: vms.map((g) => vmStatusQuery(g.vmid)) });
+
   const messages: string[] = [];
-  if (!ready) return { state: "down" as const, headline: "서버 연결 설정이 필요합니다", messages };
-  if (node.error) return { state: "down" as const, headline: "서버에 연결할 수 없습니다", messages: [String(node.error)] };
-  if (!node.data || !res.data) return { state: "loading" as const, headline: "서버 상태를 확인하는 중", messages };
+  const notes: string[] = [];
+  if (!ready) return { state: "down" as const, headline: "서버 연결 설정이 필요합니다", messages, notes };
+  if (node.error) return { state: "down" as const, headline: "서버에 연결할 수 없습니다", messages: [String(node.error)], notes };
+  if (!node.data || !res.data) return { state: "loading" as const, headline: "서버 상태를 확인하는 중", messages, notes };
+  notes.push(...healthNotes(vms, new Map(vms.map((g, i) => [g.vmid!, vmStatus[i]?.data]))));
 
   const guests = guestsOf(res.data);
   const stopped = guests.filter((g) => g.status !== "running");
@@ -144,6 +162,6 @@ export function useHealth(ready: boolean) {
 
   const running = guests.length - stopped.length;
   return messages.length
-    ? { state: "warn" as const, headline: `확인할 것이 ${messages.length}개 있습니다`, messages }
-    : { state: "ok" as const, headline: `가상환경 ${running}개가 모두 정상입니다`, messages };
+    ? { state: "warn" as const, headline: `확인할 것이 ${messages.length}개 있습니다`, messages, notes }
+    : { state: "ok" as const, headline: `가상환경 ${running}개가 모두 정상입니다`, messages, notes };
 }
