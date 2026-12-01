@@ -7,7 +7,7 @@ import { bytes, pct, ratio } from "./format";
 import { Icon } from "./icons";
 import { assemble, MiniOrb, ORB_RGB, OrbWallpaper, satPos, setOrbState, setSatellites, type OrbState } from "./Orb";
 import { Palette } from "./Palette";
-import { APP_META, AppWindow, desktopSize, MENUBAR_H, useWindows, type AppId } from "./wm";
+import { APP_META, AppWindow, coveredByWindow, desktopSize, MENUBAR_H, useWindows, type AppId, type Win } from "./wm";
 import "./App.css";
 
 // 창 화면은 열 때 불러옵니다 (그래프 라이브러리가 첫 번들에 들어가지 않게).
@@ -254,7 +254,7 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
           {health.messages[0] && health.state !== "ok" && <span className="cap-sub">{health.messages[0]}</span>}
         </div>
 
-        <ServerWidget state={health.state} onOpen={wm.open} />
+        <ServerWidget state={health.state} onOpen={wm.open} wins={wm.wins} />
 
         <SatelliteHits guests={guestsOf(res.data)} onOpen={openGuest} />
 
@@ -319,9 +319,24 @@ function captionTop() {
   return a.h * 0.46 + Math.min(a.w, a.h) * 0.24 * 0.78 + 34;
 }
 
+/** 위젯과 바탕화면 가장자리 사이 (App.css .widget top·right와 같음) */
+const WIDGET_GAP = 18;
+
 /** Friday의 '오늘' 위젯 자리에 서버 요약. */
-function ServerWidget({ state, onOpen }: { state: OrbState; onOpen: (id: AppId) => void }) {
+function ServerWidget({ state, onOpen, wins }: { state: OrbState; onOpen: (id: AppId) => void; wins: Win[] }) {
   const node = useNodeStatus();
+  // 창이 위젯 자리를 가리면 위젯을 숨깁니다 (같은 정보는 시스템 현황 창에 있음).
+  const ref = useRef<HTMLElement>(null);
+  const [size, setSize] = useState({ w: 268, h: 180 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.offsetWidth, h: el.offsetHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const rect = { x: desktopSize().w - WIDGET_GAP - size.w, y: WIDGET_GAP, w: size.w, h: size.h };
+  const tucked = coveredByWindow(rect, wins);
   const storage = useStorage();
   const res = useResources();
   const n = node.data;
@@ -335,7 +350,7 @@ function ServerWidget({ state, onOpen }: { state: OrbState; onOpen: (id: AppId) 
   ];
 
   return (
-    <aside className={`widget w-${state}`}>
+    <aside ref={ref} className={`widget w-${state} ${tucked ? "tucked" : ""}`} aria-hidden={tucked}>
       <button className="w-head" onClick={() => onOpen("overview")}>
         <span>서버</span>
         <span className="muted small">{n ? "실시간" : "연결 안 됨"}</span>

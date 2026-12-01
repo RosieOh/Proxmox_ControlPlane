@@ -29,6 +29,18 @@ const load = (): Saved => {
   }
 };
 
+export type Rect = { x: number; y: number; w: number; h: number };
+
+/** 두 사각형이 margin 이상 겹치는지 (바탕화면 좌표). */
+export function overlaps(a: Rect, b: Rect, margin = 8): boolean {
+  return a.x + margin < b.x + b.w && b.x + margin < a.x + a.w && a.y + margin < b.y + b.h && b.y + margin < a.y + a.h;
+}
+
+/** 보이는 창 중 하나라도 rect를 가리는지. 최대화한 창은 바탕화면 전체를 가립니다. */
+export function coveredByWindow(rect: Rect, wins: Win[]): boolean {
+  return wins.some((w) => !w.min && (w.max || overlaps(rect, w)));
+}
+
 export function desktopSize() {
   return { w: innerWidth, h: innerHeight - MENUBAR_H - DOCK_H };
 }
