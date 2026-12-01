@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Resource } from "./api";
-import { memSourceOf, memView } from "./data";
+import { allocation, memSourceOf, memView } from "./data";
 
 const GB = 1024 ** 3;
 const vm = (over: Partial<Resource> = {}): Resource => ({
@@ -41,5 +41,31 @@ describe("memView", () => {
   });
   it("꺼진 VM은 할당량만, 막대 없음", () => {
     expect(memView(vm({ status: "stopped" }), "host")).toEqual({ text: "16 GB", byHost: false });
+  });
+});
+
+describe("allocation", () => {
+  const node = { cpu: 0, memory: { used: 0, total: 62 * GB, free: 0 }, rootfs: { used: 0, total: 1 }, uptime: 1, pveversion: "", cpuinfo: { cpus: 16, model: "" }, loadavg: [] };
+  const ssd = { storage: "local-lvm", type: "lvmthin", content: "images", active: 1, total: 900 * GB };
+  const g = (cpu: number, mem: number, disk: number): Resource => ({ id: "x", type: "qemu", maxcpu: cpu, maxmem: mem * GB, maxdisk: disk * GB });
+
+  it("합계와 서버 대비 비율", () => {
+    const [c, m, d] = allocation([g(8, 32, 200), g(4, 16, 120), g(1, 1, 8)], node, ssd);
+    expect(c).toMatchObject({ used: 13, cap: 16, level: "ok", text: "13 / 16스레드" });
+    expect(m.text).toBe("49 GB / 62 GB");
+    expect(m.level).toBe("ok");
+    expect(d.text).toBe("328 GB / SSD 900 GB");
+  });
+  it("메모리를 서버보다 많이 나눠 주면 bad, 90% 이상은 warn", () => {
+    expect(allocation([g(1, 64, 1)], node, ssd)[1].level).toBe("bad");
+    expect(allocation([g(1, 57, 1)], node, ssd)[1].level).toBe("warn");
+  });
+  it("vCPU는 1.5배부터 warn (나눠 쓰기 허용)", () => {
+    expect(allocation([g(20, 1, 1)], node, ssd)[0].level).toBe("ok");
+    expect(allocation([g(24, 1, 1)], node, ssd)[0].level).toBe("warn");
+    expect(allocation([g(48, 1, 1)], node, ssd)[0].level).toBe("bad");
+  });
+  it("서버 정보가 없으면 합계만", () => {
+    expect(allocation([g(2, 4, 10)]).map((a) => a.text)).toEqual(["2", "4 GB", "10 GB"]);
   });
 });
