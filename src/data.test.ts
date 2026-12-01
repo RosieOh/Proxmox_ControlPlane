@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Resource } from "./api";
-import { allocation, memSourceOf, memView } from "./data";
+import { allocation, healthNotes, memSourceOf, memView } from "./data";
 
 const GB = 1024 ** 3;
 const vm = (over: Partial<Resource> = {}): Resource => ({
@@ -67,5 +67,19 @@ describe("allocation", () => {
   });
   it("서버 정보가 없으면 합계만", () => {
     expect(allocation([g(2, 4, 10)]).map((a) => a.text)).toEqual(["2", "4 GB", "10 GB"]);
+  });
+});
+
+describe("healthNotes", () => {
+  const guests = [vm(), vm({ id: "qemu/101", vmid: 101, name: "dev" }), vm({ id: "qemu/103", vmid: 103, status: "stopped" }), { id: "lxc/110", type: "lxc", vmid: 110, status: "running" } as Resource];
+  it("게스트 안 메모리를 못 받는 실행 중 VM만", () => {
+    const st = new Map([
+      [102, { mem: 16 * GB }],
+      [101, { ballooninfo: { total_mem: 31 * GB, free_mem: 25 * GB } }],
+    ]);
+    expect(healthNotes(guests, st)).toEqual(["102 메모리는 할당 기준으로만 보임 (메모리 풍선 꺼짐)"]);
+  });
+  it("아직 상태를 모르면 참고 없음", () => {
+    expect(healthNotes(guests, new Map())).toEqual([]);
   });
 });
