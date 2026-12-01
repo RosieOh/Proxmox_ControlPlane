@@ -246,12 +246,18 @@ function Desktop({ setup, onRetry }: { setup: SetupStatus; onRetry: () => void }
 
   return (
     <div className="shell-os">
-      <MenuBar wm={wm} setup={setup} state={health.state} headline={health.headline} onRetry={onRetry} />
+      <MenuBar wm={wm} setup={setup} state={health.state} headline={health.headline} notes={health.notes} onRetry={onRetry} />
       <main className="desktop">
         <div className={`orb-caption ${anyOpen ? "dim" : ""}`} style={{ top: cap }}>
           <span className="cap-node">{setup.node ?? "pve"}</span>
           <strong>{health.headline}</strong>
           {health.messages[0] && health.state !== "ok" && <span className="cap-sub">{health.messages[0]}</span>}
+          {health.notes.length > 0 && health.state === "ok" && (
+            <span className="cap-note">
+              참고 · {health.notes[0]}
+              {health.notes.length > 1 ? ` 외 ${health.notes.length - 1}개` : ""}
+            </span>
+          )}
         </div>
 
         <ServerWidget state={health.state} onOpen={wm.open} wins={wm.wins} />
@@ -385,12 +391,14 @@ function MenuBar({
   setup,
   state,
   headline,
+  notes,
   onRetry,
 }: {
   wm: ReturnType<typeof useWindows>;
   setup: SetupStatus;
   state: OrbState;
   headline: string;
+  notes: string[];
   onRetry: () => void;
 }) {
   const qc = useQueryClient();
@@ -420,6 +428,11 @@ function MenuBar({
       </button>
       <span className="mb-active">{activeTitle}</span>
       <span className={`mb-state s-${state}`}>{headline}</span>
+      {notes.length > 0 && (
+        <span className="mb-note" title={notes.join("\n")} aria-label={`참고 ${notes.length}개: ${notes.join(", ")}`}>
+          참고 {notes.length}
+        </span>
+      )}
       <div className="mb-right">
         <button className="mb-search" onClick={() => dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))} title="빠른 실행">
           <Icon.search />
