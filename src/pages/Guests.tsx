@@ -4,7 +4,7 @@ import { openRdp, openSsh, openWebConsole, sshCommand, useAccess, useSaveAccess,
 import { Icon } from "../icons";
 import { pveGet, type GuestKind, type Resource, type RrdPoint, type Snapshot } from "../api";
 import { useCustomItems } from "../custom";
-import { guestsOf, useResources } from "../data";
+import { guestsOf, HOST_MEM_NOTE, memView, useMemSource, useResources } from "../data";
 import { bytes, dateTime, level, pct, rate, ratio, uptime } from "../format";
 import { Card, ErrorBox, Loading, MiniBar, Status, TimeChart } from "../ui";
 import { CustomTile } from "./Custom";
@@ -70,7 +70,7 @@ export function Guests({ selected, onSelect }: { selected?: number; onSelect: (v
 
 export function GuestCard({ guest: g, active, onClick }: { guest: Resource; active?: boolean; onClick: () => void }) {
   const on = g.status === "running";
-  const memFraction = ratio(g.mem, g.maxmem);
+  const mem = memView(g, useMemSource(g));
   return (
     <button className={`guest-card ${active ? "active" : ""} ${on ? "" : "is-off"}`} onClick={onClick}>
       <div className="gc-top">
@@ -81,7 +81,7 @@ export function GuestCard({ guest: g, active, onClick }: { guest: Resource; acti
       <div className="gc-name">{g.name}</div>
       <div className="gc-meters">
         <MiniBar label="CPU" fraction={on ? g.cpu : undefined} text={on ? pct(g.cpu) : "–"} />
-        <MiniBar label="메모리" fraction={on ? memFraction : undefined} text={on ? `${bytes(g.mem)} / ${bytes(g.maxmem, 0)}` : bytes(g.maxmem, 0)} />
+        <MiniBar label="메모리" fraction={mem.fraction} text={mem.text} note={mem.byHost ? HOST_MEM_NOTE : undefined} />
       </div>
       <div className="gc-foot">
         <span>{g.maxcpu ?? "–"} vCPU</span>
@@ -117,16 +117,23 @@ function GuestTable({ guests, selected, onSelect }: { guests: Resource[]; select
               <Status status={g.status} />
             </td>
             <td className={`r mono lv-${level(g.cpu)}`}>{g.status === "running" ? pct(g.cpu) : "–"}</td>
-            <td className="r mono">
-              {g.status === "running" ? `${bytes(g.mem)} / ` : ""}
-              {bytes(g.maxmem, 0)}
-            </td>
+            <MemCell guest={g} />
             <td className="r mono">{bytes(g.maxdisk, 0)}</td>
             <td className="r mono">{uptime(g.uptime)}</td>
           </tr>
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** 표의 메모리 칸. 행마다 메모리 출처를 따로 확인합니다. */
+function MemCell({ guest }: { guest: Resource }) {
+  const mem = memView(guest, useMemSource(guest));
+  return (
+    <td className={`r mono ${mem.byHost ? "by-host" : ""}`} title={mem.byHost ? HOST_MEM_NOTE : undefined}>
+      {mem.text}
+    </td>
   );
 }
 

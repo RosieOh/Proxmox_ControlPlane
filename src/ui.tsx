@@ -76,10 +76,10 @@ export function Kpi({
   );
 }
 
-export function MiniBar({ label, fraction, text }: { label: string; fraction?: number; text: string }) {
+export function MiniBar({ label, fraction, text, note }: { label: string; fraction?: number; text: string; note?: string }) {
   const lv = level(fraction);
   return (
-    <div className={`mini lv-${fraction == null ? "none" : lv}`}>
+    <div className={`mini lv-${fraction == null ? "none" : lv} ${note ? "has-note" : ""}`} title={note}>
       <span className="mini-label">{label}</span>
       <div className="bar thin">
         <i style={{ width: `${Math.min(1, fraction ?? 0) * 100}%` }} />
