@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { pveGet, type NodeStatus, type Resource, type RrdPoint, type StorageInfo } from "./api";
-import { ratio } from "./format";
+import { pveGet, type NodeStatus, type Resource, type RrdPoint, type StorageInfo, type VmStatus } from "./api";
+import { bytes, ratio } from "./format";
 
 export function useNodeStatus() {
   return useQuery({
@@ -38,6 +38,43 @@ export function guestsOf(resources?: Resource[]) {
   return (resources ?? [])
     .filter((r) => (r.type === "qemu" || r.type === "lxc") && !r.template)
     .sort((a, b) => (a.vmid ?? 0) - (b.vmid ?? 0));
+}
+
+/**
+ * VM 메모리 사용량을 어디서 셌는지.
+ * - guest: 풍선 드라이버가 게스트 안 사용량을 알려 줌 → mem이 실제 사용량
+ * - host: 풍선 장치가 꺼져 있거나 드라이버가 응답하지 않음 → Proxmox가 호스트에 잡힌 양(대개 할당 전체)을 mem으로 돌려줌
+ * 컨테이너(LXC)와 꺼진 VM은 따질 필요가 없어 guest로 봅니다. 아직 모르면 undefined.
+ */
+export type MemSource = "guest" | "host";
+
+export function memSourceOf(s?: VmStatus): MemSource | undefined {
+  if (!s) return undefined;
+  const b = s.ballooninfo;
+  return b?.total_mem && b.free_mem != null ? "guest" : "host";
+}
+
+export function useMemSource(g: Resource): MemSource | undefined {
+  const vm = g.type === "qemu" && g.status === "running";
+  const q = useQuery({
+    queryKey: ["vm-status", g.vmid],
+    queryFn: () => pveGet<VmStatus>(`/nodes/{node}/qemu/${g.vmid}/status/current`),
+    enabled: vm,
+    refetchInterval: 30_000,
+    staleTime: 20_000,
+  });
+  return vm ? memSourceOf(q.data) : "guest";
+}
+
+export const HOST_MEM_NOTE = "게스트 안 사용량을 받지 못해 할당량만 표시합니다 (메모리 풍선 꺼짐 또는 드라이버 없음).";
+
+/** 카드·표에 쓸 메모리 표시. host 출처면 사용률 대신 할당량만 보여 줍니다. */
+export function memView(g: Resource, source?: MemSource): { fraction?: number; text: string; byHost: boolean } {
+  const total = bytes(g.maxmem, 0);
+  if (g.status !== "running") return { text: total, byHost: false };
+  if (source === "host") return { text: `할당 ${total}`, byHost: true };
+  const f = ratio(g.mem, g.maxmem);
+  return { fraction: f == null ? undefined : Math.min(1, f), text: `${bytes(g.mem)} / ${total}`, byHost: false };
 }
 
 export function nodeChart(points?: RrdPoint[]) {

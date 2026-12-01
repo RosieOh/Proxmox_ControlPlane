@@ -4,7 +4,7 @@ import { openRdp, openSsh, openWebConsole, sshCommand, useAccess, useSaveAccess,
 import { Icon } from "../icons";
 import { pveGet, type GuestKind, type Resource, type RrdPoint, type Snapshot } from "../api";
 import { useCustomItems } from "../custom";
-import { guestsOf, useResources } from "../data";
+import { guestsOf, HOST_MEM_NOTE, memView, useMemSource, useResources } from "../data";
 import { bytes, dateTime, level, pct, rate, ratio, uptime } from "../format";
 import { Card, ErrorBox, Loading, MiniBar, Status, TimeChart } from "../ui";
 import { CustomTile } from "./Custom";
@@ -70,7 +70,7 @@ export function Guests({ selected, onSelect }: { selected?: number; onSelect: (v
 
 export function GuestCard({ guest: g, active, onClick }: { guest: Resource; active?: boolean; onClick: () => void }) {
   const on = g.status === "running";
-  const memFraction = ratio(g.mem, g.maxmem);
+  const mem = memView(g, useMemSource(g));
   return (
     <button className={`guest-card ${active ? "active" : ""} ${on ? "" : "is-off"}`} onClick={onClick}>
       <div className="gc-top">
@@ -81,7 +81,7 @@ export function GuestCard({ guest: g, active, onClick }: { guest: Resource; acti
       <div className="gc-name">{g.name}</div>
       <div className="gc-meters">
         <MiniBar label="CPU" fraction={on ? g.cpu : undefined} text={on ? pct(g.cpu) : "–"} />
-        <MiniBar label="메모리" fraction={on ? memFraction : undefined} text={on ? `${bytes(g.mem)} / ${bytes(g.maxmem, 0)}` : bytes(g.maxmem, 0)} />
+        <MiniBar label="메모리" fraction={mem.fraction} text={mem.text} note={mem.byHost ? HOST_MEM_NOTE : undefined} />
       </div>
       <div className="gc-foot">
         <span>{g.maxcpu ?? "–"} vCPU</span>
@@ -117,10 +117,7 @@ function GuestTable({ guests, selected, onSelect }: { guests: Resource[]; select
               <Status status={g.status} />
             </td>
             <td className={`r mono lv-${level(g.cpu)}`}>{g.status === "running" ? pct(g.cpu) : "–"}</td>
-            <td className="r mono">
-              {g.status === "running" ? `${bytes(g.mem)} / ` : ""}
-              {bytes(g.maxmem, 0)}
-            </td>
+            <MemCell guest={g} />
             <td className="r mono">{bytes(g.maxdisk, 0)}</td>
             <td className="r mono">{uptime(g.uptime)}</td>
           </tr>
@@ -130,11 +127,22 @@ function GuestTable({ guests, selected, onSelect }: { guests: Resource[]; select
   );
 }
 
+/** 표의 메모리 칸. 행마다 메모리 출처를 따로 확인합니다. */
+function MemCell({ guest }: { guest: Resource }) {
+  const mem = memView(guest, useMemSource(guest));
+  return (
+    <td className={`r mono ${mem.byHost ? "by-host" : ""}`} title={mem.byHost ? HOST_MEM_NOTE : undefined}>
+      {mem.text}
+    </td>
+  );
+}
+
 type GuestConfig = Record<string, string | number | undefined>;
 
 const CONFIG_KEYS: [string, string][] = [
   ["cores", "CPU 코어"],
   ["memory", "메모리(MB)"],
+  ["balloon", "메모리 풍선"],
   ["ostype", "OS 종류"],
   ["bios", "펌웨어"],
   ["net0", "네트워크"],
@@ -158,6 +166,9 @@ function GuestDetail({ guest, onClose }: { guest: Resource; onClose: () => void 
   });
   const snaps = useQuery({ queryKey: ["snapshots", guest.vmid], queryFn: () => pveGet<Snapshot[]>(`${base}/snapshot`) });
   const config = useQuery({ queryKey: ["config", guest.vmid], queryFn: () => pveGet<GuestConfig>(`${base}/config`) });
+  const memSource = useMemSource(guest);
+  // VM은 balloon 키가 없으면 풍선이 켜진 기본값입니다.
+  const cfg = config.data && kind === "qemu" ? { balloon: "on", ...config.data } : config.data;
 
   const points = (rrd.data ?? []).filter((p) => p.cpu != null);
   const usage = points.map((p) => ({ time: p.time, cpu: p.cpu, mem: ratio(p.mem ?? p.memused, p.maxmem ?? p.memtotal) }));
@@ -185,13 +196,14 @@ function GuestDetail({ guest, onClose }: { guest: Resource; onClose: () => void 
         ) : (
           <>
             <dl className="kv">
-              {CONFIG_KEYS.filter(([k]) => config.data[k] != null).map(([k, label]) => (
+              {CONFIG_KEYS.filter(([k]) => cfg?.[k] != null).map(([k, label]) => (
                 <div className="kv-row" key={k}>
                   <dt>{label}</dt>
-                  <dd className="mono">{formatConfig(k, config.data[k])}</dd>
+                  <dd className="mono">{formatConfig(k, cfg?.[k])}</dd>
                 </div>
               ))}
             </dl>
+            {memSource === "host" && <BalloonHint guest={guest} balloonOff={Number(config.data.balloon) === 0} />}
             {desc && <p className="desc">{desc}</p>}
           </>
         )}
@@ -220,7 +232,7 @@ function GuestDetail({ guest, onClose }: { guest: Resource; onClose: () => void 
             format={(v) => pct(v)}
             series={[
               { key: "cpu", name: "CPU", color: "var(--c1)" },
-              { key: "mem", name: "메모리", color: "var(--c2)" },
+              { key: "mem", name: memSource === "host" ? "메모리(호스트 점유)" : "메모리", color: "var(--c2)" },
             ]}
           />
         )}
@@ -268,9 +280,34 @@ function GuestDetail({ guest, onClose }: { guest: Resource; onClose: () => void 
 function formatConfig(key: string, v: string | number | undefined): string {
   if (v == null) return "–";
   if (key === "onboot") return Number(v) ? "켜짐" : "꺼짐";
+  if (key === "balloon") return v === "on" ? "켜짐" : Number(v) === 0 ? "꺼짐" : `켜짐 · 최소 ${v} MB`;
   if (key === "agent") return String(v).startsWith("1") ? "켜짐" : "꺼짐";
   if (key === "net0") return String(v).replace(/(virtio|e1000|vmxnet3)=[0-9A-F:]+,?/i, "$1 ");
   return String(v);
+}
+
+/** 게스트 안 메모리 사용량을 못 받는 VM: 왜 100%처럼 보이는지와 켜는 방법. */
+function BalloonHint({ guest, balloonOff }: { guest: Resource; balloonOff: boolean }) {
+  return (
+    <div className="web-hint mem-hint">
+      <p>
+        메모리 사용량은 <b>실제 사용량이 아닙니다</b>. 게스트 안 사용량을 받지 못해 Proxmox가 할당한 {bytes(guest.maxmem, 0)}를 통째로 사용 중으로
+        셉니다.{" "}
+        {balloonOff ? (
+          <>
+            <b>메모리 풍선이 꺼져 있습니다.</b> 켜려면 Proxmox 웹 UI → 이 VM → 하드웨어 → 메모리 → <b>Ballooning Device</b> 켜기(또는{" "}
+            <code>qm set {guest.vmid} --delete balloon</code>) 후 VM을 <b>완전히 껐다 켜세요</b>(재시작으로는 적용 안 됨). Windows는 VirtIO 드라이버의
+            BalloonService가 있어야 합니다.
+          </>
+        ) : (
+          <>
+            풍선 장치는 켜져 있지만 게스트의 풍선 드라이버가 응답하지 않습니다. Windows는 <b>BalloonService</b> 실행 여부, Linux는{" "}
+            <code>virtio_balloon</code> 모듈을 확인하세요.
+          </>
+        )}
+      </p>
+    </div>
+  );
 }
 
 /** PVE는 description을 URL 인코딩해 둘 때가 있습니다. */

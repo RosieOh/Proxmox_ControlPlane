@@ -43,6 +43,16 @@ export type Resource = {
   storage?: string;
 };
 
+/** /nodes/{node}/qemu/{vmid}/status/current 중 메모리 관련 필드. */
+export type VmStatus = {
+  mem?: number;
+  maxmem?: number;
+  /** 풍선 목표 크기(바이트). 풍선 장치가 꺼져 있으면 없습니다. */
+  balloon?: number;
+  /** 풍선 드라이버가 알려 주는 게스트 안 메모리. 드라이버가 없으면 free_mem·total_mem이 빠집니다. */
+  ballooninfo?: { actual?: number; max_mem?: number; total_mem?: number; free_mem?: number };
+};
+
 export type StorageInfo = {
   storage: string;
   type: string;
