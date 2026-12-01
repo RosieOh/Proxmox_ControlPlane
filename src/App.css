@@ -1995,3 +1995,16 @@ td.ellipsis {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 저장소 가득 참 예측 */
+.forecast {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.forecast.lv-warn {
+  color: var(--amber);
+}
+.forecast.lv-bad {
+  color: var(--red);
+  font-weight: 600;
+}
