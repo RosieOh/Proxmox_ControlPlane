@@ -72,8 +72,8 @@ export function memSourceOf(s?: VmStatus): MemSource | undefined {
 }
 
 const vmStatusQuery = (vmid?: number) => ({
-  queryKey: ["vm-status", vmid],
-  queryFn: () => pveGet<VmStatus>(`/nodes/{node}/qemu/${vmid}/status/current`),
+  // 연결이 끊겨도 메모리 출처(풍선 여부)를 알 수 있게 저장해 둡니다.
+  ...cached(`vm-status.${vmid}`, () => pveGet<VmStatus>(`/nodes/{node}/qemu/${vmid}/status/current`)),
   refetchInterval: 30_000,
   staleTime: 20_000,
 });
