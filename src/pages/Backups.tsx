@@ -120,51 +120,53 @@ export function Backups() {
         )}
       </Card>
 
-      <Card title={`백업 파일 · ${BACKUP_STORAGE}`}>
-        {files.error ? (
-          <ErrorBox error={files.error} />
-        ) : !files.data ? (
-          <Loading />
-        ) : (
-          <>
-            {noBackup.length > 0 && (
-              <div className="warnline">
-                백업 파일이 없는 게스트: {noBackup.map((g) => `${g.vmid} ${g.name}`).join(", ")}
-              </div>
-            )}
-            <table className="table compact">
-              <thead>
-                <tr>
-                  <th>게스트</th>
-                  <th className="r">개수</th>
-                  <th>가장 최근</th>
-                  <th className="r">최근 크기</th>
-                  <th className="r">합계</th>
-                </tr>
-              </thead>
-              <tbody>
-                {guestIds.map((id) => {
-                  const list = (byGuest.get(id) ?? []).sort((a, b) => b.ctime - a.ctime);
-                  const total = list.reduce((s, f) => s + f.size, 0);
-                  return (
-                    <tr key={id}>
-                      <td>
-                        <span className="mono">{id}</span> {names.get(id) ?? ""}
-                      </td>
-                      <td className="r mono">{list.length}</td>
-                      <td className={`mono ${isStale(latest.get(id)) ? "stale" : ""}`}>
-                        {dateTime(list[0]?.ctime)} <span className="muted">· {relative(list[0]?.ctime)}</span>
-                      </td>
-                      <td className="r mono">{bytes(list[0]?.size)}</td>
-                      <td className="r mono">{bytes(total)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </>
-        )}
-      </Card>
+      <div className="span-all">
+        <Card title={`백업 파일 · ${BACKUP_STORAGE}`}>
+          {files.error ? (
+            <ErrorBox error={files.error} />
+          ) : !files.data ? (
+            <Loading />
+          ) : (
+            <>
+              {noBackup.length > 0 && (
+                <div className="warnline">
+                  백업 파일이 없는 게스트: {noBackup.map((g) => `${g.vmid} ${g.name}`).join(", ")}
+                </div>
+              )}
+              <table className="table compact">
+                <thead>
+                  <tr>
+                    <th>게스트</th>
+                    <th className="r">개수</th>
+                    <th>가장 최근</th>
+                    <th className="r">최근 크기</th>
+                    <th className="r">합계</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {guestIds.map((id) => {
+                    const list = (byGuest.get(id) ?? []).sort((a, b) => b.ctime - a.ctime);
+                    const total = list.reduce((s, f) => s + f.size, 0);
+                    return (
+                      <tr key={id}>
+                        <td>
+                          <span className="mono">{id}</span> {names.get(id) ?? ""}
+                        </td>
+                        <td className="r mono">{list.length}</td>
+                        <td className={`mono ${isStale(latest.get(id)) ? "stale" : ""}`}>
+                          {dateTime(list[0]?.ctime)} <span className="muted">· {relative(list[0]?.ctime)}</span>
+                        </td>
+                        <td className="r mono">{bytes(list[0]?.size)}</td>
+                        <td className="r mono">{bytes(total)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }
