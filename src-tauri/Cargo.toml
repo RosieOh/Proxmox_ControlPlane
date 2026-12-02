@@ -1,6 +1,6 @@
 [package]
 name = "proxmox-dashboard"
-version = "0.1.0"
+version = "0.3.0"
 description = "Proxmox VE 읽기 전용 대시보드"
 authors = ["RosieOh"]
 edition = "2024"
