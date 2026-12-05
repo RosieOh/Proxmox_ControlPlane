@@ -103,8 +103,7 @@ fn build_client(dir: &Path) -> (Option<Pve>, Option<Config>, Vec<String>) {
 
     let base = || {
         reqwest::Client::builder()
-            .tls_built_in_root_certs(false)
-            .add_root_certificate(cert.clone())
+            .tls_certs_only([cert.clone()])
             .connect_timeout(Duration::from_secs(4))
     };
     let (http, http_long) = match (base().timeout(Duration::from_secs(10)).build(), base().build()) {
